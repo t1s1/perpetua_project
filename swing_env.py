@@ -1499,6 +1499,15 @@ def _build_randomized_xml(base_xml, params):
     return xml
 
 
+# Speed cap on the lean/knee joints (speedcap90 branch, see BRANCH_NOTES.md).
+# The commanded target for each joint may move at most this many deg/s; the
+# PD actuator then follows it. Same mechanism as the STS servos' goal-speed
+# register (pi/config.py SERVO_SPEED). 0 = no cap (original behavior).
+# Measured: the sim's lean joint can run ~10-30% over the commanded rate while
+# the PD catches up under load; the real servo limits motor speed directly.
+MAX_JOINT_SPEED_DEG_S = 90
+
+
 class SwingEnv(gym.Env):
     metadata = {"render_modes": []}
 
@@ -1741,6 +1750,9 @@ class SwingEnv(gym.Env):
         mujoco.mj_resetData(self.model, self.data)
         self.step_count = 0
         self.prev_action = np.zeros(2, dtype=np.float32)
+        # Slew-limited commanded targets start at the joints' reset pose.
+        self.lean_cmd = float(self.data.qpos[self.lean_qpos])
+        self.knee_cmd = float(self.data.qpos[self.knee_qpos])
         # Tracks how much of EPISODE_OVERSHOOT_PENALTY_CAP's budget has been
         # spent so far in the CURRENT overshoot excursion -- see that
         # constant's comment above for the per-excursion redesign. Reset
@@ -1801,8 +1813,16 @@ class SwingEnv(gym.Env):
         # action-rate penalty below; only the physical ctrl write gets
         # rescaled to the actuators' real position units.
         action = np.clip(action, -1.0, 1.0).astype(np.float32)
-        self.data.ctrl[self.lean_act] = self._scale_to_ctrl(action[0], self.lean_ctrl_range)
-        self.data.ctrl[self.knee_act] = self._scale_to_ctrl(action[1], self.knee_ctrl_range)
+        lean_target = self._scale_to_ctrl(action[0], self.lean_ctrl_range)
+        knee_target = self._scale_to_ctrl(action[1], self.knee_ctrl_range)
+        if MAX_JOINT_SPEED_DEG_S > 0:
+            max_step = np.radians(MAX_JOINT_SPEED_DEG_S) * self.model.opt.timestep * self.frame_skip
+            self.lean_cmd += float(np.clip(lean_target - self.lean_cmd, -max_step, max_step))
+            self.knee_cmd += float(np.clip(knee_target - self.knee_cmd, -max_step, max_step))
+        else:
+            self.lean_cmd, self.knee_cmd = float(lean_target), float(knee_target)
+        self.data.ctrl[self.lean_act] = self.lean_cmd
+        self.data.ctrl[self.knee_act] = self.knee_cmd
 
         for _ in range(self.frame_skip):
             mujoco.mj_step(self.model, self.data)

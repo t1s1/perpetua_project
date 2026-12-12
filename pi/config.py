@@ -27,7 +27,7 @@ KNEE_RANGE_DEG = (-45.0, 90.0)    # trained ctrlrange after the 5.9ae change
 # ---- servo settings written at every start (RAM, so they must be re-sent after each power-up) ----
 TORQUE_LIMIT_LEAN = 870           # raw 0-1000 = 0-100% of stall; ~8.1 N*m cap at 7.4 V
 TORQUE_LIMIT_KNEE = 600           # each knee (~5.6 N*m). Was 290 (the sim's 5.4 N*m split over two servos), but the loaded knee could not lift the leg quickly at 290; 600 from the loaded step tests (README 5.9ai); sim check: peak 76.6 -> ~80 deg, no collapse
-SERVO_SPEED = 3000                # raw steps/s; above the rated no-load speed, so effectively "max"
+SERVO_SPEED = 1024                # raw steps/s = 90 deg/s x 4096/360 (speedcap90 branch; main uses 3000, effectively max)
 LEAN_CMD_MIN_DEG = -5.0           # software floor on the commanded lean (forward limit). The policy asks for down to -5 (the trained limit), but in the sim a floor of
                                   # -2 or even 0 builds the swing just as well (README 5.9aj), so -2 is a good value if a mechanical forward stop sits near -8.
 LEAN_CMD_MAX_DEG = 70.0          # software ceiling on the commanded lean (the policy's range is up to 80, but in the sim it asks for more than ~65 only
