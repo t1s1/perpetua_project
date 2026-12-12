@@ -51,7 +51,7 @@ import numpy as np
 from stable_baselines3 import PPO
 from stable_baselines3.common.vec_env import DummyVecEnv, VecNormalize
 
-from swing_env import SwingEnv, TARGET_ANGLE_DEG
+from swing_env import SwingEnv, TARGET_ANGLE_DEG, JOINT_SPEED_LIMIT_DEG_S
 
 LOG_PATH = "evaluate_log.csv"
 
@@ -260,7 +260,12 @@ def compute_time_to_90pct(angle_trace, dt):
     return float(cycle_times[hit_idx]), steady_state
 
 
-def run_episode(model, deterministic, vecnorm_path=None):
+def run_episode(model, deterministic, vecnorm_path=None, speed_stats=None):
+    # speed_stats (speedcap90 branch): optional list; if given, one dict of
+    # actual lean/knee joint-speed stats for this episode is appended to it.
+    # Passed by side channel rather than added to the return tuple so every
+    # existing ad hoc script that unpacks run_episode/run_multiple's 7 values
+    # keeps working unchanged.
     # vecnorm_path defaults to the module-level VECNORM_PATH global rather
     # than requiring every caller to pass it -- keeps this project's own ad
     # hoc checkpoint-sampling scripts (which set evaluate.MODEL_PATH/
@@ -294,6 +299,7 @@ def run_episode(model, deterministic, vecnorm_path=None):
                                   # once per step spent above it
     angle_trace = []  # SIGNED swing_angle_deg per step -- fed to
                        # compute_time_to_90pct after the episode ends
+    lean_speeds, knee_speeds, speed_penalty_total = [], [], 0.0
     done = False
     while not done:
         action, _ = model.predict(obs, deterministic=deterministic)
@@ -305,6 +311,9 @@ def run_episode(model, deterministic, vecnorm_path=None):
         angle_deg = abs(angle_deg_signed)
         max_angle_deg = max(max_angle_deg, angle_deg)
         total_overshoot_penalty += info[0]["overshoot_penalty"]
+        lean_speeds.append(info[0].get("lean_speed_deg_s", 0.0))
+        knee_speeds.append(info[0].get("knee_speed_deg_s", 0.0))
+        speed_penalty_total += info[0].get("joint_speed_penalty", 0.0)
 
         total_steps += 1
         if abs(angle_deg - TARGET_ANGLE_DEG) <= TARGET_BAND_HALF_WIDTH_DEG:
@@ -316,15 +325,24 @@ def run_episode(model, deterministic, vecnorm_path=None):
 
     time_in_band_frac = steps_in_band / total_steps if total_steps else 0.0
     time_to_90pct, steady_state_deg = compute_time_to_90pct(angle_trace, dt)
+    if speed_stats is not None:
+        lean_arr, knee_arr = np.asarray(lean_speeds), np.asarray(knee_speeds)
+        speed_stats.append(dict(
+            lean_p99=float(np.percentile(lean_arr, 99)),
+            knee_p99=float(np.percentile(knee_arr, 99)),
+            frac_over=float(np.mean((lean_arr > JOINT_SPEED_LIMIT_DEG_S) | (knee_arr > JOINT_SPEED_LIMIT_DEG_S))),
+            penalty=speed_penalty_total,
+        ))
     return (total_reward, max_angle_deg, total_overshoot_penalty,
             time_in_band_frac, wall_touch_count, time_to_90pct, steady_state_deg)
 
 
-def run_multiple(model, deterministic, n_episodes, vecnorm_path=None):
+def run_multiple(model, deterministic, n_episodes, vecnorm_path=None, speed_stats=None):
     rewards, angles, overshoots, band_fracs, wall_touches = [], [], [], [], []
     ramp_times, steady_states = [], []
     for _ in range(n_episodes):
-        r, a, o, b, w, rt, ss = run_episode(model, deterministic, vecnorm_path=vecnorm_path)
+        r, a, o, b, w, rt, ss = run_episode(model, deterministic, vecnorm_path=vecnorm_path,
+                                            speed_stats=speed_stats)
         rewards.append(r)
         angles.append(a)
         overshoots.append(o)
@@ -345,6 +363,12 @@ EXPECTED_HEADER = [
     "det_time_to_90pct_s", "det_steady_state_deg",
     "sto_time_to_90pct_s", "sto_steady_state_deg",
     "det_bootstrap_fail_count", "sto_bootstrap_fail_count",
+    # speedcap90 branch: ACTUAL joint speed (max over each step's physics
+    # substeps), averaged over episodes. p99 in deg/s; frac = fraction of steps
+    # where lean OR knee exceeded JOINT_SPEED_LIMIT_DEG_S; penalty = mean
+    # per-episode total of swing_env's joint_speed_penalty term.
+    "det_lean_speed_p99", "det_knee_speed_p99", "det_frac_over_speed_limit", "det_speed_penalty",
+    "sto_lean_speed_p99", "sto_knee_speed_p99", "sto_frac_over_speed_limit", "sto_speed_penalty",
 ]
 
 
@@ -364,9 +388,13 @@ def evaluate_and_log(model_path, vecnorm_path):
 
     results = {}
     angles_by_side = {}
+    speed_by_side = {}
     for label, deterministic in [("DETERMINISTIC (mean action)", True), ("STOCHASTIC (sampled)", False)]:
+        speed_stats = []
         rewards, angles, overshoots, band_fracs, wall_touches, ramp_times, steady_states = run_multiple(
-            model, deterministic, N_EVAL_EPISODES, vecnorm_path=vecnorm_path)
+            model, deterministic, N_EVAL_EPISODES, vecnorm_path=vecnorm_path, speed_stats=speed_stats)
+        speed_by_side[deterministic] = {k: sum(s[k] for s in speed_stats) / len(speed_stats)
+                                        for k in ("lean_p99", "knee_p99", "frac_over", "penalty")}
         mean_reward = sum(rewards) / len(rewards)
         mean_angle = sum(angles) / len(angles)
         mean_overshoot = sum(overshoots) / len(overshoots)
@@ -410,6 +438,10 @@ def evaluate_and_log(model_path, vecnorm_path):
               f"< {BOOTSTRAP_FAIL_MAX_ANGLE_DEG:.0f} deg -- never got pumping going at all, "
               f"distinct from just not reaching target; want 0. Only {N_EVAL_EPISODES} episodes, "
               f"so trust the trend across rounds more than any single round's count)")
+        sp = speed_by_side[deterministic]
+        print(f"joint speed (actual)     : lean p99 {sp['lean_p99']:.0f}, knee p99 {sp['knee_p99']:.0f} deg/s; "
+              f"{sp['frac_over']:.1%} of steps over {JOINT_SPEED_LIMIT_DEG_S:.0f} deg/s; "
+              f"speed penalty {sp['penalty']:.0f}/episode (want all of these falling)")
 
     print("\ntarget is ~80 deg, not maximum possible height")
     print("large gap between the two means above => policy hasn't converged yet, keep training")
@@ -483,6 +515,8 @@ def evaluate_and_log(model_path, vecnorm_path):
             f"{sto_ramp_time:.4f}" if sto_ramp_time is not None else "",
             f"{sto_steady_state:.4f}" if sto_steady_state is not None else "",
             str(det_bootstrap_fails), str(sto_bootstrap_fails),
+            *(f"{speed_by_side[side][k]:.4f}" for side in (True, False)
+              for k in ("lean_p99", "knee_p99", "frac_over", "penalty")),
         ])
     print(f"\nlogged this run to {LOG_PATH} under model_path={model_path}")
 

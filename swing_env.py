@@ -1507,6 +1507,27 @@ def _build_randomized_xml(base_xml, params):
 # the PD catches up under load; the real servo limits motor speed directly.
 MAX_JOINT_SPEED_DEG_S = 90
 
+# Penalty on ACTUAL lean/knee joint speed above JOINT_SPEED_LIMIT_DEG_S
+# (speedcap90 branch, BRANCH_NOTES.md). The command cap above turned out not
+# to limit the real joint: the swing's own motion throws the 3 kg torso
+# around faster than the 8.1 N*m lean motor holds it (measured on this
+# branch's best_model: lean 99th pct ~240 deg/s, max ~365, ~24% of steady
+# swinging above 90; motor at its torque cap 2/3 of the time during those
+# moments). Joint speed is a human-analogue limit, separate from torque
+# (a hardware limit), so it gets its own term instead of hiding inside
+# forcerange. Uses the MAX |qvel| over this env step's physics substeps, so
+# brief spikes between policy observations still count.
+# Per joint: WEIGHT * (excess / LIMIT)**2, excess in deg/s; summed over both
+# joints and capped per step. At WEIGHT 1.0: 180 deg/s costs ~1.0 (about one
+# good step's height reward), 270 costs 4.0, capped at 5.0. Bounded per
+# episode the same way the other terms are: the worst measured behavior
+# (~24% of 18,000 steps averaging ~1/step) costs a few thousand, comparable to
+# a good episode's return, not the five-figure range that broke the value
+# function in 5.5a-iii. Reasoned starting values, not tuned.
+JOINT_SPEED_LIMIT_DEG_S = 90.0
+JOINT_SPEED_PENALTY_WEIGHT = 1.0
+JOINT_SPEED_PENALTY_STEP_CAP = 5.0
+
 
 class SwingEnv(gym.Env):
     metadata = {"render_modes": []}
@@ -1824,8 +1845,19 @@ class SwingEnv(gym.Env):
         self.data.ctrl[self.lean_act] = self.lean_cmd
         self.data.ctrl[self.knee_act] = self.knee_cmd
 
+        lean_speed_max = knee_speed_max = 0.0
         for _ in range(self.frame_skip):
             mujoco.mj_step(self.model, self.data)
+            lean_speed_max = max(lean_speed_max, abs(float(self.data.qvel[self.lean_dof])))
+            knee_speed_max = max(knee_speed_max, abs(float(self.data.qvel[self.knee_dof])))
+        lean_speed_deg = np.degrees(lean_speed_max)
+        knee_speed_deg = np.degrees(knee_speed_max)
+        joint_speed_penalty = 0.0
+        if JOINT_SPEED_PENALTY_WEIGHT > 0:
+            for s in (lean_speed_deg, knee_speed_deg):
+                excess = max(0.0, s - JOINT_SPEED_LIMIT_DEG_S)
+                joint_speed_penalty += JOINT_SPEED_PENALTY_WEIGHT * (excess / JOINT_SPEED_LIMIT_DEG_S) ** 2
+            joint_speed_penalty = min(joint_speed_penalty, JOINT_SPEED_PENALTY_STEP_CAP)
 
         # Mid-episode disturbance -- a stand-in for a real-world gust hitting
         # the swing while it's already moving, as opposed to reset()'s seed
@@ -1919,7 +1951,7 @@ class SwingEnv(gym.Env):
         )
         reward = (
             float(height) - action_rate_penalty - overshoot_penalty
-            - peak_penalty - wall_touch_penalty
+            - peak_penalty - wall_touch_penalty - joint_speed_penalty
         )
         self.prev_action = action
 
@@ -1963,6 +1995,9 @@ class SwingEnv(gym.Env):
             "action_rate_penalty": action_rate_penalty,
             "overshoot_penalty": overshoot_penalty,
             "wall_touch_penalty": wall_touch_penalty,
+            "joint_speed_penalty": joint_speed_penalty,
+            "lean_speed_deg_s": lean_speed_deg,
+            "knee_speed_deg_s": knee_speed_deg,
             "disturbed": disturbed,
         }
         # NOISE APPLIED ONLY HERE, on the way out -- obs/angle/angle_deg
