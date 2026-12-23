@@ -120,6 +120,13 @@ lead each as their own term). The branch's previous best_model on this body: pum
 fails) but erratic, 33-133 deg peaks -- retrain. evaluate_log.csv moved to
 evaluate_log.csv.bak-before-asbuilt-masses so auto_train's checks start fresh.
 
+## Viewer ramp-up columns (2026-12-23)
+Art context (user): the struggle before a regular swing is part of the piece, but too long loses
+viewers -- ramp-up time is a design parameter. evaluate.py now logs det_/sto_ time_to_30deg_s
+("clearly swinging"), time_to_60deg_s ("really swinging") and n_reached_60. Header change archives
+the log once (auto_train checks restart). Fresh-start R9 best_model, 2-episode test: 30 deg at
+~129 s, 60 deg at ~200 s (deterministic); 196 / 255 s (stochastic).
+
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,
 `archive_old_model.py` + a fresh start is the fallback.

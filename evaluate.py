@@ -327,11 +327,18 @@ def run_episode(model, deterministic, vecnorm_path=None, speed_stats=None):
     time_to_90pct, steady_state_deg = compute_time_to_90pct(angle_trace, dt)
     if speed_stats is not None:
         lean_arr, knee_arr = np.asarray(lean_speeds), np.asarray(knee_speeds)
+        # Viewer-facing ramp-up (speedcap90 branch): first time the swing
+        # reaches 30 deg ("clearly swinging") and 60 deg ("really swinging").
+        abs_trace = np.abs(np.asarray(angle_trace))
+        def first_time(th):
+            idx = np.flatnonzero(abs_trace >= th)
+            return float(idx[0] * dt) if idx.size else None
         speed_stats.append(dict(
             lean_p99=float(np.percentile(lean_arr, 99)),
             knee_p99=float(np.percentile(knee_arr, 99)),
             frac_over=float(np.mean((lean_arr > JOINT_SPEED_LIMIT_DEG_S) | (knee_arr > JOINT_SPEED_LIMIT_DEG_S))),
             penalty=speed_penalty_total,
+            t30=first_time(VIEWER_SWING_DEG), t60=first_time(VIEWER_REAL_SWING_DEG),
         ))
     return (total_reward, max_angle_deg, total_overshoot_penalty,
             time_in_band_frac, wall_touch_count, time_to_90pct, steady_state_deg)
@@ -369,7 +376,14 @@ EXPECTED_HEADER = [
     # per-episode total of swing_env's joint_speed_penalty term.
     "det_lean_speed_p99", "det_knee_speed_p99", "det_frac_over_speed_limit", "det_speed_penalty",
     "sto_lean_speed_p99", "sto_knee_speed_p99", "sto_frac_over_speed_limit", "sto_speed_penalty",
+    # speedcap90 branch: viewer-facing ramp-up. Mean seconds to first reach
+    # VIEWER_SWING_DEG / VIEWER_REAL_SWING_DEG, over the episodes that got
+    # there (blank if none); n_reached_60 = how many of the episodes did.
+    "det_time_to_30deg_s", "det_time_to_60deg_s", "det_n_reached_60",
+    "sto_time_to_30deg_s", "sto_time_to_60deg_s", "sto_n_reached_60",
 ]
+VIEWER_SWING_DEG = 30.0       # "clearly swinging" to a viewer
+VIEWER_REAL_SWING_DEG = 60.0  # "really swinging" 
 
 
 def evaluate_and_log(model_path, vecnorm_path):
@@ -395,6 +409,10 @@ def evaluate_and_log(model_path, vecnorm_path):
             model, deterministic, N_EVAL_EPISODES, vecnorm_path=vecnorm_path, speed_stats=speed_stats)
         speed_by_side[deterministic] = {k: sum(s[k] for s in speed_stats) / len(speed_stats)
                                         for k in ("lean_p99", "knee_p99", "frac_over", "penalty")}
+        for k in ("t30", "t60"):
+            vals = [s[k] for s in speed_stats if s[k] is not None]
+            speed_by_side[deterministic][k] = sum(vals) / len(vals) if vals else None
+        speed_by_side[deterministic]["n60"] = sum(1 for s in speed_stats if s["t60"] is not None)
         mean_reward = sum(rewards) / len(rewards)
         mean_angle = sum(angles) / len(angles)
         mean_overshoot = sum(overshoots) / len(overshoots)
@@ -442,6 +460,10 @@ def evaluate_and_log(model_path, vecnorm_path):
         print(f"joint speed (actual)     : lean p99 {sp['lean_p99']:.0f}, knee p99 {sp['knee_p99']:.0f} deg/s; "
               f"{sp['frac_over']:.1%} of steps over {JOINT_SPEED_LIMIT_DEG_S:.0f} deg/s; "
               f"speed penalty {sp['penalty']:.0f}/episode (want all of these falling)")
+        fmt_t = lambda t: f"{t:.0f} s" if t is not None else "never"
+        print(f"viewer ramp-up           : clearly swinging ({VIEWER_SWING_DEG:.0f} deg) at {fmt_t(sp['t30'])}, "
+              f"really swinging ({VIEWER_REAL_SWING_DEG:.0f} deg) at {fmt_t(sp['t60'])} "
+              f"({sp['n60']}/{N_EVAL_EPISODES} episodes got to {VIEWER_REAL_SWING_DEG:.0f}); mean over episodes that got there")
 
     print("\ntarget is ~80 deg, not maximum possible height")
     print("large gap between the two means above => policy hasn't converged yet, keep training")
@@ -517,6 +539,10 @@ def evaluate_and_log(model_path, vecnorm_path):
             str(det_bootstrap_fails), str(sto_bootstrap_fails),
             *(f"{speed_by_side[side][k]:.4f}" for side in (True, False)
               for k in ("lean_p99", "knee_p99", "frac_over", "penalty")),
+            *(x for side in (True, False) for x in (
+                f"{speed_by_side[side]['t30']:.2f}" if speed_by_side[side]['t30'] is not None else "",
+                f"{speed_by_side[side]['t60']:.2f}" if speed_by_side[side]['t60'] is not None else "",
+                str(speed_by_side[side]['n60']))),
         ])
     print(f"\nlogged this run to {LOG_PATH} under model_path={model_path}")
 
