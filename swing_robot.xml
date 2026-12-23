@@ -127,8 +127,14 @@
                  mass=3.0 is the user's own suggested starting value.
                  Capsule instead of the old box -- radius 0.05 is a
                  reasoned placeholder for torso thickness, not measured. -->
+            <!-- speedcap90 branch, 2026-12-21: real as-built masses (README /
+                 BRANCH_NOTES). Bare torso frame 0.47 kg (aluminum, ~0.01 kg/cm,
+                 plus fittings) spread along its length; lead 0.75 kg lumped at
+                 24 cm above the hip. Was one 3.0 kg capsule. -->
             <geom type="capsule" fromto="0 0 0  0 0 0.38" size="0.05"
-                  rgba="0.8 0.2 0.2 1" mass="3.0"/>
+                  rgba="0.8 0.2 0.2 1" mass="0.47"/>
+            <geom name="torso_lead" type="sphere" size="0.04" pos="0 0 0.24"
+                  rgba="0.6 0.1 0.1 1" mass="0.75"/>
 
             <!-- Head: separate body per the user ("keep them separate but
                  with a fixed hinge for now"), attached at torso's far end.
@@ -151,7 +157,12 @@
                  at all. -->
             <body name="head" pos="0 0 0.38">
               <geom name="head_geom" type="sphere" size="0.075"
-                    rgba="0.9 0.7 0.6 1" mass="0.4"/>
+                    rgba="0.9 0.7 0.6 1" mass="0.15"/>  <!-- bare head frame, as built; was 0.4 total -->
+              <!-- head lead centred 7.5 cm above the torso connection. As built 0.18 kg;
+                   set to 0.06 kg per the 2026-12-21 check (BRANCH_NOTES): 0.18 sat at the
+                   load ceiling (upper body 0.41 kg*m), 0.06 gave the best result (0.35). -->
+              <geom name="head_lead" type="sphere" size="0.03" pos="0 0 0.075"
+                    rgba="0.6 0.1 0.1 1" mass="0.06"/>
             </body>
           </body>
 
@@ -185,16 +196,18 @@
                  density, no explicit mass override, matching how this
                  file treats connecting rods vs. the deliberate point
                  masses. -->
+            <!-- as built: both shins together 0.70 kg (was ~0.41 kg from default density) -->
             <geom type="capsule" fromto="0 0 0  0 0 -0.30" size="0.02"
-                  rgba="0.3 0.3 0.3 1"/>
+                  rgba="0.3 0.3 0.3 1" mass="0.70"/>
             <!-- Leg mass: the user said "weight can be placed at any point
                  on the leg" -- the position below (currently -0.30, the
                  far end, matching the previous model's convention of an
                  end-loaded mass, which maximizes lever arm per kg) is the
                  one number to move to test that. mass UPDATED, 1.0 -> 1.5kg,
                  per the user (the original 1.0 was judged too low). -->
-            <geom name="leg_mass" type="sphere" size="0.05" pos="0 0 -0.30"
-                  rgba="0.2 0.2 0.8 1" mass="1.5"/>
+            <!-- as built: 1.0 kg of lead centred 25 cm below the knee (was 1.5 kg at 30) -->
+            <geom name="leg_mass" type="sphere" size="0.05" pos="0 0 -0.25"
+                  rgba="0.2 0.2 0.8 1" mass="1.0"/>
           </body>
         </body>
       </body>

@@ -1396,9 +1396,16 @@ DOMAIN_RANDOMIZATION_RANGES = {
     # torso 3.0, head 0.4, leg 1.5
     "rope_mass": (0.25, 1.0),
     "seat_mass": (0.75, 2.5),
-    "leg_mass": (1.0, 2.5),
-    "torso_mass": (2.5, 3.0),
-    "head_mass": (0.3, 0.6),
+    # speedcap90, 2026-12-21: re-centred on the as-built masses (BRANCH_NOTES),
+    # about +-10-20% for weighing/placement error. torso_mass is now the BARE
+    # frame; the torso lead is its own term. Kept the whole upper body's
+    # mass x height inside the ~0.3-0.45 kg*m band the torso grids found
+    # workable (low corner ~0.30, high corner ~0.40).
+    "leg_mass": (0.8, 1.2),
+    "torso_mass": (0.42, 0.52),
+    "torso_lead_mass": (0.64, 0.86),
+    "head_mass": (0.13, 0.17),       # bare head frame
+    "head_lead_mass": (0.03, 0.09),  # 30 g steps either side of 60 g
     # joint damping -- baseline: swing 0.01, lean 0.05, knee 0.2
     "swing_damping": (0.005, 0.04),
     "lean_damping": (0.02, 0.2),
@@ -1406,12 +1413,14 @@ DOMAIN_RANDOMIZATION_RANGES = {
     # air density, kg/m^3 -- baseline: 0.0 (no drag modeled before 5.9v)
     "air_density": (1.2, 2.4),
 }
-_MASS_BASELINE = dict(rope_mass=0.5, seat_mass=1.5, torso_mass=3.0, head_mass=0.4, leg_mass=1.5)
+_MASS_BASELINE = dict(rope_mass=0.5, seat_mass=1.5, torso_mass=0.47, torso_lead_mass=0.75, head_mass=0.15, head_lead_mass=0.06, leg_mass=1.0)
 _MASS_ANCHORS = {
     "rope_mass": 'fromto="0 0 0  0 0 -2.25"',
     "seat_mass": 'fromto="0.06 0 0  -0.14 0 0"',
     "torso_mass": 'fromto="0 0 0  0 0 0.38"',
+    "torso_lead_mass": 'name="torso_lead"',
     "head_mass": 'name="head_geom"',
+    "head_lead_mass": 'name="head_lead"',
     "leg_mass": 'name="leg_mass"',
 }
 _DAMPING_JOINT_NAMES = {"swing_damping": "swing_hinge", "lean_damping": "lean_hinge", "knee_damping": "knee_hinge"}

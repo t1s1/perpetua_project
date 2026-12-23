@@ -49,6 +49,77 @@ frac_over_speed_limit, speed_penalty). Header change archives the 3-round log to
 Baseline before penalty training (best_model, 1 episode/side): lean p99 235/215, knee p99 100/121,
 26%/21% of steps over 90, penalty ~1,380/1,090 per episode (det/sto).
 
+## Rounds 4-5 and the slow-pumping feasibility check (2026-12-12)
+Rounds 1-5 under the speed penalty: best_model lean p99 176 -> 156 deg/s, penalty 723 -> 446,
+but peak 72.8 -> 67.6, steady 70.3 -> 64.7, spread up to 30-34, ramp 275 -> 298 s. Speed is
+being bought with height. Raw end-of-round policies: lean ~100 deg/s, swing 22-35 deg.
+
+investigate_slow_pumping.py (no training): phase-keyed bang-bang pump, search over lean/knee
+phase, lean amplitude and command rate, keeping only runs whose ACTUAL lean/knee speed p99 <= 95.
+Torso variants = 0.5 kg structure capsule + lumped mass at height h above the hip (uniform 3 kg
+rod = CoM 0.19 m). Best ceiling within the speed limit (360 s runs):
+
+| torso kg | CoM 0.19 m | CoM 0.12 m | CoM 0.06 m |
+|---|---|---|---|
+| 3.0  | 27-30 (base) | 50 | 75 (67.5 at 281 s) |
+| 2.25 | 47 | 60 | 83 (67.5 at 247 s) |
+| 1.5  | 71 (306 s) | 70 (304 s) | not run |
+
+Current weights can't pump slowly with 8.1 N*m. Lowering the torso CoM is as strong a lever as
+mass: 3 kg at 6 cm above the hip beats 1.5 kg spread up the torso. Crude controller, so these are
+floors on what a trained policy could do, not ceilings. Head (0.4 kg at 0.38 m) not varied.
+
+## Torso weight grid (investigate_torso_grid.py -> torso_grid_results.jsonl, 2026-12-12)
+Torso = 0.5 kg frame + lead lump (0.5/1.0/1.75/2.5 kg) at 0-36 cm above the hip in 3 cm steps,
+head 0.4 kg at 38 cm; 256 pump settings per layout, actual joint speed p99 <= 95 deg/s.
+Result: the boundary follows the lead's mass x height, NOT mass x height^2. Layouts reach 67.5
+when lead m*h <= ~0.2 kg*m (total torso+head ~0.45 kg*m, ~4.4 N*m gravity load at full lean, about
+half the 8.1 cap): 0.5 kg works even at 36 cm; 1.0 kg up to 21 cm; 1.75 kg up to 9; 2.5 kg up to 6.
+Today's build is ~0.72 kg*m. Single-cell numbers are noisy (crude pump). Explorer page:
+https://claude.ai/artifact/5iTLXR8mC8zmPovzQHx1wz
+
+## Point vs spread lead at the same centre of mass (2026-12-13)
+Same test, lead as a point vs spread evenly from the hip to twice that height (same mass, same CoM;
+spreading raises inertia about the hip 12-22%). Best ceiling / timings reaching 67.5 (of 256):
+2.5 kg CoM 6 cm: point 75 / 5, spread 75 / 5. 1.0 kg CoM 18 cm: point 72 / 1, spread 74 / 1.
+1.75 kg CoM 9 cm: point 81 / 3, spread 82 / 4. No difference: only mass and CoM height matter here.
+
+## Head 0.2 kg grid (torso_grid_results_head0.2.jsonl, 2026-12-19)
+Same grid with the head at 0.2 kg. Upper limit holds across both heads: layouts fail once the
+whole torso+head mass x height passes ~0.43-0.47 kg*m. The lighter head frees ~0.08 kg*m, so
+1.0 kg lead works up to 30 cm (vs 21), 1.75 kg to 15 (vs 9), 2.5 kg to 9 (vs 6). New: a floor.
+With the 0.2 kg head, a 0.5 kg lead below ~27 cm (and 1.0 kg at 0-3 cm) only reaches ~42 deg:
+too little lean leverage to pump. Explorer page has a 0.2/0.4 kg head selector.
+
+## Recommendation for head 0.2 kg, lead height 15-30 cm (2026-12-20)
+Filled in 0.75 and 1.25 kg leads at 15-30 cm (torso_grid_results_head0.2_fill.jsonl).
+Timings reaching 67.5 (of 256) / best ceiling:
+- 0.5 kg: only 27-30 cm (2, 1 hits). 1.75 kg: only 15 cm (1). 2.5 kg: none.
+- 0.75 kg: 1/79 at 15, then 4-5 hits and 80-86 deg at every height 18-30; fastest 260-283 s.
+- 1.0 kg: 2-5 hits 15-27 (best at 18: 5 hits, 78 deg), 1 hit at 30.
+- 1.25 kg: 4 hits at 15-18, 2 at 21-24, none at 27-30.
+Pick: 0.75 kg lead (torso 1.25 kg total incl. 0.5 kg frame), centred ~24 cm: widest working band,
++-6 cm of slack, whole upper body ~0.35 kg*m (mid of the ~0.3-0.45 band). Runner-up 1.0 kg at 18-21 cm.
+
+## Leg weight grid (investigate_leg_grid.py -> leg_grid_results.jsonl, 2026-12-21)
+Recommended torso (0.5 kg frame + 0.75 kg lead at 24 cm, head 0.2 kg), leg weight 0.5-1.5 kg at
+10-30 cm below the knee (shin rod ~0.41 kg from default density, unchanged). EVERY layout reached
+67.5 at human speed (3-9 of 256 timings). Leg weight mostly sets ramp speed: 0.5 kg at 10 cm only
+just reaches 67.5 (322 s); 1.0 kg at 30 cm is fastest (218 s). Real robot's 1 kg at 20 cm: 8 hits,
+78 deg, 300 s. The model's 1.5 kg at the feet isn't needed.
+
+## As-built masses in the model (2026-12-21)
+swing_robot.xml now matches the real robot, all bare-frame weights measured by the user:
+torso frame 0.47 kg (spread) + 0.75 kg lead at 24 cm; head frame 0.15 kg + head lead at 7.5 cm
+above the torso connection (45.5 cm above the hip); shins 0.70 kg (both) + 1.0 kg lead at 25 cm.
+Head lead set to 0.06 kg, not the as-built 0.18: human-speed test with this body gave
+0.18 kg -> 63 deg best, reaches 67.5 only at 347 s (upper body 0.41 kg*m, at the ceiling);
+0.06 kg -> 77 deg, 286 s (0.35 kg*m); none -> 69 deg, 315 s. User can adjust in 30 g steps.
+Domain randomization re-centred on these (torso frame, torso lead, head frame, head lead, leg
+lead each as their own term). The branch's previous best_model on this body: pumps (0 bootstrap
+fails) but erratic, 33-133 deg peaks -- retrain. evaluate_log.csv moved to
+evaluate_log.csv.bak-before-asbuilt-masses so auto_train's checks start fresh.
+
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,
 `archive_old_model.py` + a fresh start is the fallback.
