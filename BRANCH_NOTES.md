@@ -127,6 +127,16 @@ viewers -- ramp-up time is a design parameter. evaluate.py now logs det_/sto_ ti
 the log once (auto_train checks restart). Fresh-start R9 best_model, 2-episode test: 30 deg at
 ~129 s, 60 deg at ~200 s (deterministic); 196 / 255 s (stochastic).
 
+## Overshoot weight halved, stop check loosened (2026-12-24)
+Fresh lineage rounds 10-11: auto_train stopped after every round (best_model overshoot 692/885 >
+ERRATIC_OVERSHOOT_MAX 400), and best_model never improved after R9. Inside each round the policy
+slid to motionless (raw end state: lean ~0 deg/s, 14-15/15 failed starts; EvalCallback rewards
+110-670). Cause: under training's exploration noise this light body overshoots hard -- best_model
+stochastic overshoot 4,390-5,036, stochastic reward -136..379, about what standing still earns.
+Changes: OVERSHOOT_WEIGHT 1.2 -> 0.6 (swing_env.py; 1.2 was tuned for the heavy body, 5.9e).
+ERRATIC_OVERSHOOT_MAX 400 -> 1500 (auto_train.py; monitoring only, lets sets run 3 rounds).
+Watch: raw end-of-round policy staying active; det overshoot not drifting up round after round.
+
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,
 `archive_old_model.py` + a fresh start is the fallback.

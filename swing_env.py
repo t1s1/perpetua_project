@@ -914,7 +914,7 @@ EPISODE_OVERSHOOT_PENALTY_CAP = 100.0  # REDESIGNED (3rd iteration) + value
                               # thousand, positive), without being anywhere
                               # near the five- or six-figure range that was
                               # corrupting the value function.
-OVERSHOOT_WEIGHT = 1.2       # DOUBLED AGAIN, 0.6 -> 1.2 (after the knee
+OVERSHOOT_WEIGHT = 0.6       # speedcap90 2026-12-24: HALVED 1.2 -> 0.6 (BRANCH_NOTES). 1.2 was set for the heavy-body lineage (5.9e); the as-built light body overshoots under exploration noise (best_model stochastic overshoot 4,400-5,000 vs det 700-900), making noisy pumping score no better than standing still, so each round slid to motionless. Previous line: OVERSHOOT_WEIGHT = 1.2       # DOUBLED AGAIN, 0.6 -> 1.2 (after the knee
                               # range/mass change, 5.9d). Direct evidence 0.6
                               # wasn't holding on this lineage either: sampled
                               # 6 checkpoints per round across TWO consecutive

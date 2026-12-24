@@ -233,7 +233,7 @@ ERRATIC_SPREAD_MAX_DEG = 90.0  # a single round's own (max - min) across its
                                # N=5 behavior and may read too tight now.
                                # Not re-tuned yet; watch real N=15 rounds
                                # before assuming it's still well-calibrated.
-ERRATIC_OVERSHOOT_MAX = 400.0  # same idea, for a single round's overshoot
+ERRATIC_OVERSHOOT_MAX = 1500.0  # speedcap90 2026-12-24: raised 400 -> 1500 while the as-built-body lineage settles, so sets run their full rounds (BRANCH_NOTES). Previous line: ERRATIC_OVERSHOOT_MAX = 400.0  # same idea, for a single round's overshoot
                                # penalty. Values up to ~350 have shown up
                                # during an already-declining stretch (caught
                                # separately by the decline check at the
