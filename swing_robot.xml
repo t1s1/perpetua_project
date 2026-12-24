@@ -37,7 +37,11 @@
        unaffected.
   -->
 
-  <option gravity="0 0 -9.81" timestep="0.005"/>
+  <!-- speedcap90 2026-12-24: air drag now in the NOMINAL model, so evaluate.py, EvalCallback,
+       watch_policy and layout tests see the same air as training (they had none before).
+       density 2.4 = 2x real air: the robot will wear flowing fabric (user), so assume more
+       drag than these idealized bodies make. Calibrate later with a free-decay test. -->
+  <option gravity="0 0 -9.81" timestep="0.005" density="2.4" viscosity="1.85e-5"/>
 
   <default>
     <joint damping="0.02"/>

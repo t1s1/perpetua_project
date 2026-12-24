@@ -137,6 +137,32 @@ Changes: OVERSHOOT_WEIGHT 1.2 -> 0.6 (swing_env.py; 1.2 was tuned for the heavy 
 ERRATIC_OVERSHOOT_MAX 400 -> 1500 (auto_train.py; monitoring only, lets sets run 3 rounds).
 Watch: raw end-of-round policy staying active; det overshoot not drifting up round after round.
 
+## Root cause of the in-round collapse: air drag mismatch (2026-12-24)
+OVERSHOOT_WEIGHT 0.6 did NOT stop the collapse (rounds 11-13: raw end state still motionless, best
+never replaced). Real cause: swing_robot.xml has no <option density>, so evaluate.py, EvalCallback
+and every investigate_* layout test ran with NO air drag, while domain randomization trains with
+density 1.2-2.4 (1-2x real air) on every episode. Same best_model, stochastic, 3 runs each:
+no drag 900-4,065 reward / 72-88 deg; 1.2 -> -329..2,213 / 37-53 deg; 2.4 -> -536..260 / 17-38 deg.
+The light as-built body has little momentum to carry through drag, so at training's drag levels
+pumping pays about what standing still does. TensorBoard ep_rew_mean was -111..463 all along.
+Layout tests REDONE with drag, as-built body (head lead 60 g), crude human-speed pump:
+density 0.6 -> best 62 deg; 1.2 -> 52; 2.4 -> 38; none reach 67.5 (no speed limit: 76/58/38).
+(The heavy-body main lineage: crude law 53 deg at 1.2, trained policy ~72 -- training can beat the
+crude pump by ~20 deg, so these are floors.) Every earlier drag-free layout result in these notes
+is optimistic by an unknown amount until the robot's real drag is measured.
+Next: measure the real robot's free decay to calibrate density, then put that density in the
+nominal XML (so eval matches training) and centre the randomization range on it.
+
+## Air drag moved into the nominal model (2026-12-24)
+Real drag can't be measured until later in the build, and the robot will be clothed in flowing
+fabric (user's partner), so assume MORE than idealized-body drag. swing_robot.xml <option> now has
+density 2.4 (2x real air) -- evaluation, EvalCallback, watch_policy and layout tests all see drag
+now. Training randomizes 1.2-3.6 (1x-3x real air), was 1.2-2.4. _OPTION_ANCHOR updated to match.
+investigate_air_drag_sensitivity.py still expects the old drag-free <option> line and will need
+its anchor updated before reuse. evaluate_log.csv -> evaluate_log.csv.bak-before-nominal-drag
+(scores before and after are not comparable). Resume from current best_model (it already trained
+under drag). User has plenty of spare lead if more mass is needed against drag.
+
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,
 `archive_old_model.py` + a fresh start is the fallback.
