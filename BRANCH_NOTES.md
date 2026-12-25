@@ -187,6 +187,23 @@ handles 6 or 8 inputs. Checked: controller passes 8 values, commands move 1.8 de
 pi/policy.npz in this branch is still main's 6-input policy and will NOT load against the new
 controller -- export a branch policy (pi/export_policy.py) before any robot run from this folder.
 
+## Weight check redone in drag (2026-12-25)
+Crude pump, 2x air (nominal), 90 deg/s strokes, as-built body, one weight changed at a time.
+Best settled swing: as built 52 | torso lead 0.5 kg 49, 1.0 kg 54 | head lead 0 g 50, 120 g 54 |
+leg lead 0.75 kg 47, 1.5 kg 49 (knee p99 123) | leg lead at 30 cm 50, at 20 cm 51.
+All within ~5 deg of as-built: a flat region, no change worth a fresh restart. Mild hint that in
+drag a little more upper-body leverage helps (opposite of the drag-free result); revisit if the
+soft speed limit is loosened, since lean speed rises with it (102 -> 109 deg/s).
+
+## Shorter training episodes to reward quick ramp-up (2026-12-25)
+Ramp-up is the priority (exhibit viewers won't wait minutes). Fresh lineage after 9 rounds: best
+model settled 39 deg, clearly swinging (30 deg) at ~177 s; the crude phase pump reaches 30 deg in
+~75 s at 2x air, so there is room. Kept the "learned, not programmed" story (no hybrid controller
+yet): train.py TRAIN_EPISODE_SECONDS = 240 for rollout envs only (was swing_env's 360 default);
+evaluate.py and EvalCallback stay 360 s. Reward-only effect, no obs/action change: resume as is.
+Reserve: hybrid controller (phase-timed pump in the Pi boot mode up to ~30-35 deg, then hand over;
+train with some mid-swing starts) -- would need the wall text's "nothing was programmed" changed.
+
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,
 `archive_old_model.py` + a fresh start is the fallback.

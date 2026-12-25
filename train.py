@@ -215,6 +215,11 @@ LOG_STD_MAX_STD = 0.6  # Upper bound -- stays under the point where a large
                 # std=5.15) -- leaves more headroom before the cap itself
                 # is doing the only thing standing between the policy and
                 # saturation.
+# speedcap90 2026-12-25 (BRANCH_NOTES): training rollouts run 240 s instead of
+# swing_env's 360 s default, so a slow ramp-up leaves less episode to earn
+# reward in and quick starts pay more. Evaluation (evaluate.py, EvalCallback)
+# keeps 360 s so the full ramp is still measured.
+TRAIN_EPISODE_SECONDS = 240.0
 ENT_COEF = 0.005  # LOWERED AGAIN, 0.015 -> 0.005, alongside adding the
                 # LogStdClipCallback hard cap above -- see README 5.5a-xxii
                 # for the full evidence. In short: two INDEPENDENT starting
@@ -549,7 +554,8 @@ def main():
     # open question, same as 5.9w's -- deliberately not resolved here.)
     vec_env = make_vec_env(SwingEnv, n_envs=N_ENVS,
                             env_kwargs=dict(domain_randomization=DOMAIN_RANDOMIZATION_ENABLED,
-                                             observation_noise=OBSERVATION_NOISE_ENABLED))
+                                             observation_noise=OBSERVATION_NOISE_ENABLED,
+                                             episode_seconds=TRAIN_EPISODE_SECONDS))
 
     resuming = os.path.exists(MODEL_PATH + ".zip") and os.path.exists(VECNORM_PATH)
     if resuming:
