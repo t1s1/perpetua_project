@@ -204,6 +204,15 @@ evaluate.py and EvalCallback stay 360 s. Reward-only effect, no obs/action chang
 Reserve: hybrid controller (phase-timed pump in the Pi boot mode up to ~30-35 deg, then hand over;
 train with some mid-swing starts) -- would need the wall text's "nothing was programmed" changed.
 
+## Best-model check hardened; R10 checkpoint rescued (2026-12-25)
+R10-R11 (first 240 s-episode rounds) gave the lineage's best: settled 45 deg, 30 deg at ~150 s. R12's
+EvalCallback swapped best_model for a worse one (5-run noise, as in R6). train.py:
+N_EVAL_EPISODES_FOR_BEST 5 -> 10, eval_freq 20k -> 40k steps. Checkpoint scan (4 deterministic
+360 s runs each, 2x air): peak at 8.93-9.13M (settled 42-43, 30 deg at 149-157 s), then a real slide
+through R11 (10.35M: 34 deg, 267 s) -- not just selection noise. Promoted swing_ppo_9134848_steps
+(+ its vecnormalize) into swing_policy and best_model; previous files in pre_rescue_backup_20261225/.
+Watch whether the slide recurs from here: if so, suspect the 240 s episodes.
+
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,
 `archive_old_model.py` + a fresh start is the fallback.

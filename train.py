@@ -363,7 +363,7 @@ MODEL_PATH = "swing_policy"
 VECNORM_PATH = "vec_normalize.pkl"
 CHECKPOINT_DIR = "checkpoints"
 BEST_MODEL_DIR = "best_model"
-N_EVAL_EPISODES_FOR_BEST = 5  # was 3. Raised to match evaluate.py's own
+N_EVAL_EPISODES_FOR_BEST = 10  # speedcap90 2026-12-25: 5 -> 10 (BRANCH_NOTES); 5-run checks kept swapping a good best_model for a lucky worse one (R6, R12). Previous line: N_EVAL_EPISODES_FOR_BEST = 5  # was 3. Raised to match evaluate.py's own
                                 # N_EVAL_EPISODES: the "is this a new best"
                                 # gate that decides whether to overwrite
                                 # best_model.zip was being decided on the SAME
@@ -665,7 +665,7 @@ def main():
         eval_env,
         best_model_save_path=BEST_MODEL_DIR,
         log_path="eval_logs",
-        eval_freq=max(20_000 // N_ENVS, 1),
+        eval_freq=max(40_000 // N_ENVS, 1),  # speedcap90: 20k -> 40k, halved to offset the doubled episode count
         n_eval_episodes=N_EVAL_EPISODES_FOR_BEST,
         deterministic=True,
         callback_on_new_best=save_vecnorm_on_best,
