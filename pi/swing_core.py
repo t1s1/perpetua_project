@@ -112,6 +112,7 @@ class SwingController:
         self._since_flip = 0.0
         self._win = []            # recent |swing| samples for the windowed peak
         self.finished = False     # True once HOLD_SECONDS have been spent at target
+        self.cmd = None           # speedcap90: ramped (lean, knee) command in deg, as in swing_env's slew limiter
 
     def step(self, gyro_rate_rad_s, lean_deg, knee_a_deg, knee_b_deg):
         swing, swing_vel = self.est.update(C.GYRO_SIGN * gyro_rate_rad_s, self.dt)
@@ -142,7 +143,11 @@ class SwingController:
         if self.t > C.ACTIVE_MAX_SECONDS and not self.finished:
             raise self.SafetyStop(f"target ({C.HOLD_MIN_DEG} deg) not held for {C.HOLD_SECONDS:.0f} s within {C.ACTIVE_MAX_SECONDS:.0f} s "
                                   f"(held {self.hold_s:.0f} s, peak {self.peak_deg:.1f})")
-        obs = [swing, swing_vel, np.deg2rad(lean_deg), np.deg2rad(self.vel[0]), np.deg2rad(knee), np.deg2rad(self.vel[1])]
+        if self.cmd is None:      # start the ramp from the measured pose (sim: reset pose)
+            self.cmd = np.array([lean_deg, knee], dtype=float)
+        # speedcap90: the policy also sees its current ramped commands (obs[6:8]), matching swing_env._get_obs
+        obs = [swing, swing_vel, np.deg2rad(lean_deg), np.deg2rad(self.vel[0]), np.deg2rad(knee), np.deg2rad(self.vel[1]),
+               np.deg2rad(self.cmd[0]), np.deg2rad(self.cmd[1])]
         if self.mode == "BOOT":
             h = np.deg2rad(C.BOOT_HYST_DPS)       # Schmitt trigger: only flip when the rate is clearly one way
             self._since_flip += self.dt
@@ -157,6 +162,9 @@ class SwingController:
             a = self.policy.act(obs)
         lean_t = action_to_target_deg(a[0], C.LEAN_RANGE_DEG)
         knee_t = action_to_target_deg(a[1], C.KNEE_RANGE_DEG)
+        step_deg = C.MAX_JOINT_SPEED_DEG_S * self.dt          # speedcap90: same slew limit as training
+        self.cmd = self.cmd + np.clip(np.array([lean_t, knee_t]) - self.cmd, -step_deg, step_deg)
+        lean_t, knee_t = float(self.cmd[0]), float(self.cmd[1])
         d = self.drift.step()
         lo, hi = C.KNEE_RANGE_DEG
         return dict(lean=lean_t,

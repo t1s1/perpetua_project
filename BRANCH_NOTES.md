@@ -163,6 +163,30 @@ its anchor updated before reuse. evaluate_log.csv -> evaluate_log.csv.bak-before
 (scores before and after are not comparable). Resume from current best_model (it already trained
 under drag). User has plenty of spare lead if more mass is needed against drag.
 
+## Real cause of the collapse: pinned controls dodging a noise tax (2026-12-25)
+With drag in evaluation too, rounds still slid to motionless. Checked the policies directly: the
+raw end-of-round policy's mean action sat past the [-1,1] limits 100% of steps (lean -1.45, knee
++1.45): clipped, constant, motionless. Best model: lean pinned past -1 on 96% of steps.
+Why: ACTION_RATE_WEIGHT charged change in the RAW action, so exploration noise alone (std 0.15)
+cost ~0.09/step, ~1,600/episode. Pumping in drag earns ~900, so pinning (noise clipped away,
+zero change, zero penalty) won. Fix: action_rate_penalty now uses the change in the slew-limited
+COMMAND, normalized to [-1,1] (swing_env.py step()). Measured per episode: noise 39 (was ~1,600),
+pinned 0, full-range flips every 0.5 s 45 -- the 90 deg/s limiter already turns flips into
+ramps, and the joint speed penalty covers actual speed. Archived the old lineage
+(archive_20261225T145629); fresh start under consistent rules.
+
+## Policy now sees its own ramped commands (2026-12-25)
+Observation grows 6 -> 8: + the slew-limited commanded lean and knee targets (radians), exact, no
+noise (swing_env._get_obs, observation_space bounds = actuator ctrlranges). Reason: with the 90 deg/s
+limiter and motor lag the joint can trail its command by 20+ deg, and the policy could not tell
+"command still ramping" from "motor struggling". Needs the fresh start (done anyway).
+Pi side: pi/swing_core.SwingController now ramps the lean/knee commands itself at
+config.MAX_JOINT_SPEED_DEG_S (90, must equal swing_env's), starting from the measured pose, and
+feeds them to the policy as obs[6:8]; servo SERVO_SPEED stays as a backstop. export_policy.py
+handles 6 or 8 inputs. Checked: controller passes 8 values, commands move 1.8 deg/step.
+pi/policy.npz in this branch is still main's 6-input policy and will NOT load against the new
+controller -- export a branch policy (pi/export_policy.py) before any robot run from this folder.
+
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,
 `archive_old_model.py` + a fresh start is the fallback.

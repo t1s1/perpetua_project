@@ -46,6 +46,7 @@ CAL_GIVEUP_S = 30.0               # keep retrying the start-up calibration this 
 GYRO_BIAS_CAL_S = 3.0             # still-hang time at start used to measure gyro bias
 
 # ---- control loop ----
+MAX_JOINT_SPEED_DEG_S = 90.0      # speedcap90: software ramp on the commanded lean/knee targets; MUST equal swing_env.MAX_JOINT_SPEED_DEG_S (the policy sees these ramped targets)
 CONTROL_HZ = 50                   # = training: 4 physics steps x 0.005 s
 JOINT_VEL_EMA = 1.0               # 1.0 = plain finite difference. Tested in the sim: 0.5 smoothing raised the peak 73 -> 77 deg (lag)
 

@@ -1645,11 +1645,19 @@ class SwingEnv(gym.Env):
         # user asked for full extension up to +90). Low bound (-60)
         # unchanged.
         # 5.9ae: low bound now -45 (real knee mount binds there).
+        # speedcap90 2026-12-25: two more entries, the slew-limited COMMANDED
+        # lean and knee targets (radians, the actuators' ctrlrange). The
+        # 90 deg/s limiter plus motor lag mean the joint can trail its command
+        # by 20+ deg; without these the policy couldn't tell "command still
+        # ramping" from "motor struggling". Exact (no sensor noise): on the
+        # robot they are the Pi's own software-ramped targets.
         obs_low = np.array(
-            [-np.pi, -np.inf, np.deg2rad(-5), -np.inf, np.deg2rad(-45), -np.inf], dtype=np.float32
+            [-np.pi, -np.inf, np.deg2rad(-5), -np.inf, np.deg2rad(-45), -np.inf,
+             self.lean_ctrl_range[0], self.knee_ctrl_range[0]], dtype=np.float32
         )
         obs_high = np.array(
-            [np.pi, np.inf, np.deg2rad(80), np.inf, np.deg2rad(90), np.inf], dtype=np.float32
+            [np.pi, np.inf, np.deg2rad(80), np.inf, np.deg2rad(90), np.inf,
+             self.lean_ctrl_range[1], self.knee_ctrl_range[1]], dtype=np.float32
         )
         self.observation_space = spaces.Box(low=obs_low, high=obs_high, dtype=np.float32)
 
@@ -1662,6 +1670,8 @@ class SwingEnv(gym.Env):
                 self.data.qvel[self.lean_dof],
                 self.data.qpos[self.knee_qpos],
                 self.data.qvel[self.knee_dof],
+                self.lean_cmd,
+                self.knee_cmd,
             ],
             dtype=np.float32,
         )
@@ -1783,6 +1793,10 @@ class SwingEnv(gym.Env):
         # Slew-limited commanded targets start at the joints' reset pose.
         self.lean_cmd = float(self.data.qpos[self.lean_qpos])
         self.knee_cmd = float(self.data.qpos[self.knee_qpos])
+        self.prev_cmd_norm = np.array([
+            2.0 * (self.lean_cmd - self.lean_ctrl_range[0]) / (self.lean_ctrl_range[1] - self.lean_ctrl_range[0]) - 1.0,
+            2.0 * (self.knee_cmd - self.knee_ctrl_range[0]) / (self.knee_ctrl_range[1] - self.knee_ctrl_range[0]) - 1.0,
+        ])
         # Tracks how much of EPISODE_OVERSHOOT_PENALTY_CAP's budget has been
         # spent so far in the CURRENT overshoot excursion -- see that
         # constant's comment above for the per-excursion redesign. Reset
@@ -1955,9 +1969,23 @@ class SwingEnv(gym.Env):
             self.wall_touch_count_this_episode += 1
         self.past_wall_threshold = past_wall_now
 
+        # speedcap90 2026-12-25 (BRANCH_NOTES): penalize change in the COMMANDED
+        # targets after the MAX_JOINT_SPEED_DEG_S slew limiter, in the same
+        # normalized [-1, 1] units as actions, instead of change in the raw
+        # action. The raw-action version charged ~0.09/step (~1,600/episode)
+        # for exploration noise alone; with pumping in drag earning ~900, the
+        # policy learned to pin its mean past +-1 (clipped, constant, no
+        # penalty) and sit still. After the limiter, noise moves the command
+        # at most 1.8 deg/step, so the noise tax drops to <~130/episode and
+        # pinning stops paying, while real jerky commands still cost.
+        cmd_norm = np.array([
+            2.0 * (self.lean_cmd - self.lean_ctrl_range[0]) / (self.lean_ctrl_range[1] - self.lean_ctrl_range[0]) - 1.0,
+            2.0 * (self.knee_cmd - self.knee_ctrl_range[0]) / (self.knee_ctrl_range[1] - self.knee_ctrl_range[0]) - 1.0,
+        ])
         action_rate_penalty = ACTION_RATE_WEIGHT * float(
-            np.sum((action - self.prev_action) ** 2)
+            np.sum((cmd_norm - self.prev_cmd_norm) ** 2)
         )
+        self.prev_cmd_norm = cmd_norm
         reward = (
             float(height) - action_rate_penalty - overshoot_penalty
             - peak_penalty - wall_touch_penalty - joint_speed_penalty

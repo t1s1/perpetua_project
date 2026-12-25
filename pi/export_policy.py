@@ -44,7 +44,9 @@ def forward(obs):
 rng = np.random.default_rng(0)
 worst = 0.0
 for _ in range(2000):
-    o = (rng.normal(size=6) * np.array([0.6, 0.8, 0.5, 2.0, 0.5, 3.0]) + np.array([0, 0, 0.5, 0, 0.5, 0])).astype(np.float32)
+    n = mean.shape[0]   # 6 on main; 8 on speedcap90 (+ ramped lean/knee commands)
+    scale = np.array([0.6, 0.8, 0.5, 2.0, 0.5, 3.0, 0.5, 0.5])[:n]; off = np.array([0, 0, 0.5, 0, 0.5, 0, 0.5, 0.5])[:n]
+    o = (rng.normal(size=n) * scale + off).astype(np.float32)
     ref, _ = model.predict(((o - mean) / np.sqrt(var + eps)).clip(-clip, clip)[None].astype(np.float32), deterministic=True)
     worst = max(worst, float(np.abs(ref[0] - forward(o)).max()))
 print(f"max |numpy - SB3| action difference over 2000 random obs: {worst:.2e}")
