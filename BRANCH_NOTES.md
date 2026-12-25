@@ -213,6 +213,19 @@ through R11 (10.35M: 34 deg, 267 s) -- not just selection noise. Promoted swing_
 (+ its vecnormalize) into swing_policy and best_model; previous files in pre_rescue_backup_20261225/.
 Watch whether the slide recurs from here: if so, suspect the 240 s episodes.
 
+## Training episodes 240 -> 180 s (2026-12-25)
+R13-R18 from the rescued checkpoint, no slide: best model settled 42 -> 54 deg, peak 59, spread down
+to 4 deg, 0 failed starts; 30 deg at 146 s (best yet), steady swing at 192 s. Lean p99 creeping
+105 -> 109 deg/s (tighten the speed penalty if it passes ~115-120). Ramp-up improving slowly, so
+TRAIN_EPISODE_SECONDS 240 -> 180 to push quick starts harder. Evaluation stays 360 s (log comparable).
+
+## Parked (not built)
+- Push detection: if the swing gains height faster than the robot's own pumping could explain
+  (e.g. a visitor pushes it), stop or go limp. The policy has no memory, so a push would put it
+  straight into "swinging"; the Pi's boot mode only runs below 10 deg. User: keep in back pocket.
+- Hybrid controller (phase-timed pump for ramp-up, hand over at ~30-35 deg): reserve for ramp-up;
+  needs the wall text's "nothing was programmed" changed.
+
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,
 `archive_old_model.py` + a fresh start is the fallback.
