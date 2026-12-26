@@ -12,6 +12,8 @@ __pycache__/
 .DS_Store
 # rollback/backup folders made by promote_checkpoint.py, archive_old_model.py, etc.
 pre_*/
+best_model_backup_*/
+checkpoint_scan_upload.tar
 archive_*/
 # generated logs/scans
 evaluate_log*.csv

@@ -276,6 +276,30 @@ chain_n_reached_55, chain_peak_last60_deg, chain_faults. Adds ~20-40 s per evalu
 Old rows migrated with blank chain columns (backup: evaluate_log.csv.bak-before-chain-columns).
 First handover-trained best: handover 75 s, 30 deg 76 s, 55 deg 146 s (4/4), last-60 s peak 61 deg.
 
+## Gating on the full chain (2026-12-26)
+evaluate.py adds 8 VARIED chain runs (domain randomization incl. 1x-3x air + sensor noise, fixed seeds
+1001-1008): chainv_ramp_s = mean time to 55 deg, never = 300 s (lower is better), chainv_n_reached_55,
+chainv_peak_last60_deg, chainv_faults. auto_train.py main_chain() gates on it (CHAIN_GATING = True;
+False = old policy-alone gating): stop on any fault, a >=60 s one-round jump, a 4-round slide of
+>=20 s, a 5-round stall within 5 s, or 3 rounds in a row at <=180 s. Policy-alone numbers printed only.
+Baseline (current best, R3): ramp 204 s, 5/8 reach 55 deg (the 3 misses are the ~3x-air runs), 0 faults.
+Backups: auto_train.py.bak-before-chain-gating, evaluate_log.csv.bak-before-chainv-columns.
+
+## Checkpoint scan by full chain (2026-12-26)
+88 handover-era checkpoints (every 2nd, 15.39M-23.50M steps), 8 varied chain runs each (seeds 1001-1008).
+Most 200-230 s; a cluster at 17.7M-18.5M scored 173-187 s. Re-checked the top 4 + current best on
+NEW seeds (2001-2008) to remove the luck of picking the max: 18435504 = 207 s (5/8), 55 deg at 130 s in
+2x air; 17919696 (scan winner, 173) = 222 s; current best_model = 244 s (3/8), 137 s in 2x air.
+Lessons: 8 varied runs carry roughly +/-20 s of noise; the scan max was partly luck; 18435504 is a
+modest real improvement. checkpoint_scan_upload.tar (13 MB, gitignored) can be deleted.
+
+## Adopted 18435504 (2026-12-26)
+best_model/ = checkpoint 18435504 (previous best in best_model_backup_before_18435504/). pi/policy.npz
+re-exported from it (8 inputs; main's old 6-input file kept as pi/policy_main_6input_backup.npz).
+pi/sim_test.py, dead rest, 2x air: 30 deg at 77 s, 55 deg at 127 s, peak 65.6 deg.
+Note: train.py re-scores best_model on startup by the policy-alone reward, so the next training run
+can replace it with any checkpoint that beats that score, whatever its full-chain score.
+
 ## Parked (not built)
 - Push detection: if the swing gains height faster than the robot's own pumping could explain
   (e.g. a visitor pushes it), stop or go limp. The policy has no memory, so a push would put it

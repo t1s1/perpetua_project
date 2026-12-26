@@ -638,5 +638,109 @@ def main():
           f"at this point regardless.")
 
 
+# ---------------------------------------------------------------------------
+# speedcap90 hybrid (2026-12-26): gate on the FULL Pi chain (boot -> pump -> policy), not the policy
+# alone. The pump now does the start-up the policy-alone checks above keep scoring, so those numbers
+# no longer track what the robot does (a round-end policy that failed to start 9/15 times alone still
+# reached 55 deg in every chain run). Metric: evaluate.py's chainv_ramp_s -- mean time to 55 deg over 8
+# fixed varied runs (random physics incl. 1x-3x air, sensor noise), a run that never gets there counted
+# as 300 s. LOWER is better. Rows logged before these columns existed are skipped.
+# Set CHAIN_GATING = False to go back to the policy-alone main() above.
+CHAIN_GATING = True
+CHAIN_TARGET_RAMP_S = 180.0      # first R3 best scored 204 s; 180 = a real improvement, not noise
+CHAIN_CLIFF_JUMP_S = 60.0        # one round's ramp score worse than the previous by this much -> stop
+CHAIN_DECLINE_MIN_RISE_S = 20.0  # worse every round for DECLINE_WINDOW rounds by this much in total -> stop
+CHAIN_STALL_RANGE_S = 5.0        # best and worst of the last STALL_ROUNDS within this -> stop
+
+
+def read_chain_log():
+    """[(ramp_s, n_reached, peak_last60, faults, policy_alone_peak)] for best_model rows that have the
+    varied-chain columns, oldest first."""
+    try:
+        with open(LOG_PATH, newline="") as f:
+            rows = list(csv.DictReader(f))
+    except FileNotFoundError:
+        return []
+    out = []
+    for r in rows:
+        if r.get("model_path") != BEST_MODEL_TAG or not r.get("chainv_ramp_s"):
+            continue
+        out.append((float(r["chainv_ramp_s"]), int(r["chainv_n_reached_55"]),
+                    float(r["chainv_peak_last60_deg"]), int(r["chainv_faults"]),
+                    float(r["det_peak_angle_deg"])))
+    return out
+
+
+def chain_passes(row):
+    return row[0] <= CHAIN_TARGET_RAMP_S and row[3] == 0
+
+
+def chain_stop_reason(rows):
+    cur = rows[-1]
+    if cur[3] > 0:
+        return (f"{cur[3]} safety stop(s) in the varied chain runs (e.g. pump timeout or swing over "
+                f"the angle limit) -- on the robot that's a halt, so look before running more.")
+    if len(rows) >= 2 and cur[0] - rows[-2][0] >= CHAIN_CLIFF_JUMP_S:
+        return (f"Ramp score jumped from {rows[-2][0]:.0f} s to {cur[0]:.0f} s in one round -- a sudden "
+                f"collapse in how fast the full chain gets swinging.")
+    w = [r[0] for r in rows[-DECLINE_WINDOW:]]
+    if len(w) == DECLINE_WINDOW and all(w[i] <= w[i + 1] for i in range(len(w) - 1)) \
+            and w[-1] - w[0] >= CHAIN_DECLINE_MIN_RISE_S:
+        return (f"Ramp score got worse every round for {DECLINE_WINDOW} rounds "
+                f"({[round(x) for x in w]} s) -- a real slide, not noise.")
+    s = [r[0] for r in rows[-STALL_ROUNDS:]]
+    if len(s) == STALL_ROUNDS and max(s) - min(s) < CHAIN_STALL_RANGE_S:
+        return (f"No real change in ramp score over {STALL_ROUNDS} rounds ({[round(x) for x in s]} s) -- "
+                f"more of the same training isn't moving it.")
+    return None
+
+
+def main_chain():
+    hist = read_chain_log()
+    hits = 0
+    for r in reversed(hist):
+        if not chain_passes(r):
+            break
+        hits += 1
+    if hits:
+        print(f"Resuming a streak: {hits}/{CONSECUTIVE_HITS_REQUIRED} rounds already at or under "
+              f"{CHAIN_TARGET_RAMP_S:.0f} s.")
+    n_before = len(hist)
+    for round_num in range(1, MAX_ROUNDS + 1):
+        print(f"\n########## ROUND {round_num}/{MAX_ROUNDS} (gating on the full Pi chain) ##########")
+        run([sys.executable, "train.py"])
+        run([sys.executable, "evaluate.py"])
+        rows = read_chain_log()
+        if len(rows) <= n_before:
+            print("\nNo new full-chain row in evaluate_log.csv after that round -- something's wrong "
+                  "with the logging, stopping.")
+            sys.exit(1)
+        n_before = len(rows)
+        ramp, n55, peak, faults, alone = rows[-1]
+        print(f"\n--- round {round_num} best_model, full chain (8 varied runs): ramp score {ramp:.0f} s, "
+              f"reached 55 deg in {n55}/8, peak in last 60 s {peak:.1f} deg, faults {faults} ---")
+        print(f"    (policy alone, informational only: peak {alone:.1f} deg)")
+        sp = latest_swing_policy_row()
+        if sp:
+            print(f"    (swing_policy round-end, policy alone, informational only: peak {sp[0]:.1f} deg, "
+                  f"{sp[3]} bootstrap failure(s))")
+        if chain_passes(rows[-1]):
+            hits += 1
+            print(f"At or under the {CHAIN_TARGET_RAMP_S:.0f} s target with no faults -- "
+                  f"{hits}/{CONSECUTIVE_HITS_REQUIRED} rounds in a row.")
+        else:
+            if hits:
+                print(f"Breaks the streak (was {hits}/{CONSECUTIVE_HITS_REQUIRED}).")
+            hits = 0
+        if hits >= CONSECUTIVE_HITS_REQUIRED:
+            print(f"\nTarget reached {CONSECUTIVE_HITS_REQUIRED} rounds in a row. Stopping -- worth a look.")
+            return
+        reason = chain_stop_reason(rows)
+        if reason:
+            print(f"\n{reason} Stopping here.")
+            return
+    print(f"\nRan {MAX_ROUNDS} rounds without hitting the target, a fault, a cliff, a slide or a stall.")
+
+
 if __name__ == "__main__":
-    main()
+    main_chain() if CHAIN_GATING else main()

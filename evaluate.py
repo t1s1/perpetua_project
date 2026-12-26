@@ -386,15 +386,22 @@ EXPECTED_HEADER = [
     # Means over runs that got there (blank if none); faults = SafetyStops (e.g. pump timeout).
     "chain_handover_s", "chain_time_to_30deg_s", "chain_time_to_55deg_s", "chain_n_reached_55",
     "chain_peak_last60_deg", "chain_faults",
+    # Same chain over CHAINV_RUNS VARIED runs: domain-randomized physics (air 1x-3x, masses) plus sensor
+    # noise, a FIXED set of seeds (identical every round, so rounds compare fairly). chainv_ramp_s =
+    # mean time to CHAIN_REAL_SWING_DEG, counting a run that never gets there as CHAIN_SECONDS -- one
+    # number for "how fast, and does it get there at all", lower is better. auto_train.py gates on it.
+    "chainv_ramp_s", "chainv_n_reached_55", "chainv_peak_last60_deg", "chainv_faults",
 ]
 VIEWER_SWING_DEG = 30.0       # "clearly swinging" to a viewer
 VIEWER_REAL_SWING_DEG = 60.0  # "really swinging" 
 CHAIN_RUNS = 4
 CHAIN_SECONDS = 300.0
 CHAIN_REAL_SWING_DEG = 55.0
+CHAINV_RUNS = 8
+CHAINV_SEED_BASE = 1000
 
 
-def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS):
+def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS, varied=False):
     """What a viewer sees: the real Pi controller code driving the sim from dead rest.
     Returns dict(handover, t30, t55, n55, peak_last60, faults) -- times are means over runs."""
     import sys as _sys
@@ -413,10 +420,10 @@ def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS):
             return model.predict(o, deterministic=True)[0][0]
 
     lr, kr = PC.LEAN_RANGE_DEG, PC.KNEE_RANGE_DEG
-    stats = dict(handover=[], t30=[], t55=[], peak_last60=[], faults=0)
+    stats = dict(handover=[], t30=[], t55=[], peak_last60=[], faults=0, t55_or_cap=[])
     for seed in range(1, runs + 1):
-        env = SwingEnv(episode_seconds=seconds + 10)
-        obs, _ = env.reset(seed=seed)
+        env = SwingEnv(episode_seconds=seconds + 10, domain_randomization=varied, observation_noise=varied)
+        obs, _ = env.reset(seed=CHAINV_SEED_BASE + seed if varied else seed)
         env.data.qvel[env.swing_dof] = 0.0
         mujoco.mj_forward(env.model, env.data)
         obs = env._get_obs()
@@ -443,9 +450,12 @@ def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS):
             if v is not None:
                 stats[key].append(v)
         stats["peak_last60"].append(float(tr[-int(60 / dt):].max()))
+        t55 = first(CHAIN_REAL_SWING_DEG)
+        stats["t55_or_cap"].append(t55 if t55 is not None else seconds)
     mean = lambda xs: sum(xs) / len(xs) if xs else None
     return dict(handover=mean(stats["handover"]), t30=mean(stats["t30"]), t55=mean(stats["t55"]),
-                n55=len(stats["t55"]), peak_last60=mean(stats["peak_last60"]), faults=stats["faults"])
+                n55=len(stats["t55"]), peak_last60=mean(stats["peak_last60"]), faults=stats["faults"],
+                ramp=mean(stats["t55_or_cap"]))
 
 
 def evaluate_and_log(model_path, vecnorm_path):
@@ -575,6 +585,11 @@ def evaluate_and_log(model_path, vecnorm_path):
           f"clearly swinging ({VIEWER_SWING_DEG:.0f} deg) {fmt_c(chain['t30'])}, really swinging "
           f"({CHAIN_REAL_SWING_DEG:.0f} deg) {fmt_c(chain['t55'])} ({chain['n55']}/{CHAIN_RUNS} runs), "
           f"peak in last 60 s {chain['peak_last60']:.1f} deg, faults {chain['faults']}")
+    chainv = run_chain(model, vecnorm_path, runs=CHAINV_RUNS, varied=True)
+    print(f"full Pi chain, {CHAINV_RUNS} VARIED runs (random physics + sensor noise, fixed seeds): ramp score "
+          f"{chainv['ramp']:.0f} s (mean time to {CHAIN_REAL_SWING_DEG:.0f} deg, never = {CHAIN_SECONDS:.0f} s), "
+          f"reached in {chainv['n55']}/{CHAINV_RUNS}, peak in last 60 s {chainv['peak_last60']:.1f} deg, "
+          f"faults {chainv['faults']}")
 
     log_exists = os.path.exists(LOG_PATH)
     if log_exists:
@@ -614,6 +629,7 @@ def evaluate_and_log(model_path, vecnorm_path):
                 str(speed_by_side[side]['n60']))),
             *(f"{chain[k]:.2f}" if chain[k] is not None else "" for k in ("handover", "t30", "t55")),
             str(chain["n55"]), f"{chain['peak_last60']:.2f}", str(chain["faults"]),
+            f"{chainv['ramp']:.2f}", str(chainv["n55"]), f"{chainv['peak_last60']:.2f}", str(chainv["faults"]),
         ])
     print(f"\nlogged this run to {LOG_PATH} under model_path={model_path}")
 
