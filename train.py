@@ -68,6 +68,7 @@ real score, so it can only be beaten, not carelessly overwritten.
 import csv
 import math
 import os
+import shutil
 
 import torch
 from stable_baselines3 import PPO
@@ -396,6 +397,7 @@ BEST_MODEL_PATH = os.path.join(BEST_MODEL_DIR, "best_model")
 BEST_VECNORM_PATH = os.path.join(BEST_MODEL_DIR, "best_vec_normalize.pkl")
 
 
+RESUME_CHAIN_MARGIN_S = 20.0  # speedcap90 review: resume from best_model if swing_policy's varied chain ramp is this much worse (8-run noise ~+/-20 s)
 RESUME_OVERSHOOT_MAX = 400.0  # NEW (README 5.9y) -- see pick_resume_source's
                                # own docstring below for the incident that
                                # motivated this. Deliberately matches auto_
@@ -504,6 +506,22 @@ def pick_resume_source():
         return default
     if "det_bootstrap_fail_count" not in best_row or "det_bootstrap_fail_count" not in latest_row:
         return default  # log predates the bootstrap-fail-count columns (5.9h)
+
+    # speedcap90 review: with chain selection the best model always has some policy-alone start
+    # failures, so the bootstrap rule below could never fall back. When both rows carry the varied
+    # full-chain score, decide on that instead.
+    if latest_row.get("chainv_ramp_s") and best_row.get("chainv_ramp_s") \
+            and os.path.exists(BEST_MODEL_PATH + ".zip") and os.path.exists(BEST_VECNORM_PATH):
+        b_r, l_r = float(best_row["chainv_ramp_s"]), float(latest_row["chainv_ramp_s"])
+        b_n, l_n = int(best_row["chainv_n_reached_55"]), int(latest_row["chainv_n_reached_55"])
+        l_f = int(latest_row.get("chainv_faults") or 0)
+        if l_r > b_r + RESUME_CHAIN_MARGIN_S or l_n < b_n or l_f > 0:
+            return (BEST_MODEL_PATH, BEST_VECNORM_PATH,
+                    f"swing_policy's full-chain score is worse than best_model's (ramp {l_r:.0f} vs {b_r:.0f} s, "
+                    f"reached 55 deg {l_n} vs {b_n}, faults {l_f}) -- resuming from best_model")
+        return (MODEL_PATH, VECNORM_PATH,
+                f"swing_policy's full-chain score is within {RESUME_CHAIN_MARGIN_S:.0f} s of best_model's "
+                f"(ramp {l_r:.0f} vs {b_r:.0f} s) -- resuming from it")
 
     def total_fails(row):
         return (int(row.get("det_bootstrap_fail_count") or 0)
@@ -670,6 +688,11 @@ def main():
     eval_env = make_vec_env(SwingEnv, n_envs=1)
     eval_env = VecNormalize(eval_env, norm_obs=True, norm_reward=False, training=False)
 
+    if SELECT_BEST_BY_CHAIN and os.path.isdir(CANDIDATE_DIR):
+        # speedcap90 review: each round's candidate must be THIS round's best by the policy-alone
+        # eval; promote_by_chain.py has already judged the previous one against best_model/.
+        shutil.rmtree(CANDIDATE_DIR)
+        print(f"Cleared {CANDIDATE_DIR}/ -- this round writes a fresh candidate.")
     save_vecnorm_on_best = SaveVecNormalizeOnBest(
         vec_env, os.path.join(EVAL_BEST_DIR, "best_vec_normalize.pkl")
     )
@@ -695,7 +718,7 @@ def main():
     # so it can only be overwritten by something that's actually better.
     best_model_zip = os.path.join(EVAL_BEST_DIR, "best_model.zip")
     best_vecnorm_path = os.path.join(EVAL_BEST_DIR, "best_vec_normalize.pkl")
-    if os.path.exists(best_model_zip) and os.path.exists(best_vecnorm_path):
+    if not SELECT_BEST_BY_CHAIN and os.path.exists(best_model_zip) and os.path.exists(best_vecnorm_path):
         prior_best_env = make_vec_env(SwingEnv, n_envs=1)
         prior_best_env = VecNormalize.load(best_vecnorm_path, prior_best_env)
         prior_best_env.training = False
@@ -723,7 +746,8 @@ def main():
     vec_env.save(VECNORM_PATH)
     print(f"Saved policy to {MODEL_PATH}.zip and normalization stats to {VECNORM_PATH}")
     print(f"Best deterministic checkpoint (if any improvement found this run) saved to "
-          f"{BEST_MODEL_DIR}/best_model.zip + {BEST_MODEL_DIR}/best_vec_normalize.pkl")
+          f"{EVAL_BEST_DIR}/best_model.zip + {EVAL_BEST_DIR}/best_vec_normalize.pkl"
+          + (" -- promote_by_chain.py decides whether it becomes best_model/" if SELECT_BEST_BY_CHAIN else ""))
     print("Watch it with: mjpython watch_policy.py")
 
 

@@ -1,6 +1,6 @@
 # speedcap90 branch: lean/knee commanded speed <= 90 deg/s
 
-Goal: slower, more human-speed motion. Exploratory; `main` is untouched.
+Goal: slower, more human-speed motion. Started as an exploratory branch off main (2026-12-12).
 
 ## Changes vs main (current state, 2026-12-26 -- the dated sections below are the history)
 - Joint speed: commands slew-limited to 90 deg/s (`swing_env.MAX_JOINT_SPEED_DEG_S`, `pi/config`
@@ -322,6 +322,22 @@ keep and promote paths. Text fixes; 5 investigate_* scripts marked HISTORICAL (f
 User: torso is lighter now, so less force on the cord stop (taut ~85 deg). LEAN_CMD_MAX_DEG = 75.
 sim_test: 30 deg 77 s, 55 deg 127 s, peak 65. Chain: nominal 55 deg at 127 s; varied ramp 151 s (7/8),
 no faults. Pump phases re-checked at 75: current settings still best (within 1-3 s of neighbours).
+
+## Second review fixes (2026-12-26)
+- pi/run_swing.py crashed on its first tick (logf not passed to active_run; also on main) -> fixed;
+  mock run of the real loop against the sim reached 'done' (hold complete) at ~145 s.
+- Gyro bias stored in the controller's sign (GYRO_SIGN * mean raw) in run_swing and the chain test.
+- train.py clears best_model_candidate/ each round and no longer seeds it, so the candidate is that
+  round's best (before: never rewritten after round 1).
+- pick_resume_source: when both rows have chain scores, resume from best_model if swing_policy's
+  varied ramp is >20 s worse, reaches 55 deg in fewer runs, or faults (the bootstrap rule could never
+  fire). On the last set's log it now picks best_model (253 vs 156 s). auto_train prints the
+  round-end policy's chain score with a warning.
+- promote_by_chain re-scores best_model every time (no cache) and re-exports pi/policy.npz after a
+  promotion. auto_train refuses to start if CHAIN_GATING and SELECT_BEST_BY_CHAIN disagree.
+- Chain test: joints/commands rounded to servo counts; drift/gyro draws follow the run seed.
+  18435504 (cloud): nominal 55 deg at 127 s, varied ramp 152 s (7/8). Mac scores run ~5 s higher.
+- Robot: head lead now 60 g (user, 2026-12-26), matching the sim.
 
 ## Parked (not built)
 - Push detection: if the swing gains height faster than the robot's own pumping could explain

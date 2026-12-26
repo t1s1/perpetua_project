@@ -102,7 +102,7 @@ def settle_and_rezero(bus, imu, est, dry):
     go_to_zero_pose(bus, dry)
     rest, t0, last_print = S.RestDetector(), time.time(), 0.0
     while True:
-        r = imu.read_gyro_rad_s() - est.bias
+        r = C.GYRO_SIGN * imu.read_gyro_rad_s() - est.bias
         if rest.update(r, DT):
             break
         if time.time() - t0 - last_print > 30:
@@ -118,14 +118,14 @@ def settle_and_rezero(bus, imu, est, dry):
             time.sleep(DT)
         if np.rad2deg(np.std(rates)) < C.REST_CAL_STD_DPS:
             break
-    est.bias = float(np.mean(rates))
+    est.bias = C.GYRO_SIGN * float(np.mean(rates))   # speedcap90 review: in the controller's sign (update() subtracts it after GYRO_SIGN)
     est.angle = 0.0
     est._prev_rate = None
     print(f"  re-zeroed: bias {np.rad2deg(est.bias):+.3f} deg/s, noise std {np.rad2deg(np.std(rates)):.3f} deg/s "
           f"(settling took {time.time() - t0:.0f} s)")
 
 
-def active_run(bus, imu, ctl, log, dry, k0, args):
+def active_run(bus, imu, ctl, log, logf, dry, k0, args):
     """Returns the reason the run ended: 'done' (HOLD_SECONDS spent at target) or an error string."""
     fails, overruns = 0, 0
     thr, thr_prev = read_throttled(), None
@@ -222,7 +222,7 @@ def main():
                                f"{C.CAL_GIVEUP_S:.0f} s -- something is still moving, or the gyro is faulty")
             print("  not quiet enough (still shaking?) -- waiting and trying again")
             time.sleep(2.0)
-        est.bias, est.angle = float(np.mean(rates)), 0.0
+        est.bias, est.angle = C.GYRO_SIGN * float(np.mean(rates)), 0.0   # speedcap90 review: signed, as above
 
         pol = S.Policy(args.policy)
         cycle, fast_faults, t_total = 0, 0, 0.0
@@ -231,7 +231,7 @@ def main():
             print(f"\n===== cycle {cycle}: ACTIVE until {C.HOLD_SECONDS:.0f} s spent at target (limit {C.ACTIVE_MAX_SECONDS:.0f} s) (Ctrl+C = relax servos immediately) =====")
             ctl = S.SwingController(pol, est, DT)
             t_run = time.time()
-            reason = active_run(bus, imu, ctl, log, dry, t_total, args)
+            reason = active_run(bus, imu, ctl, log, logf, dry, t_total, args)
             t_total += time.time() - t_run
             if reason != "done":
                 print("ACTIVE ended by error:", reason)

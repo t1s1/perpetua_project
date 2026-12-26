@@ -654,7 +654,7 @@ CHAIN_TARGET_RAMP_S = 140.0      # speedcap90 review re-baseline (fixed chain te
 CHAIN_CLIFF_JUMP_S = 60.0        # one round's ramp score worse than the previous by this much -> stop
 CHAIN_DECLINE_MIN_RISE_S = 20.0  # worse every round for DECLINE_WINDOW rounds by this much in total -> stop
 CHAIN_STALL_RANGE_S = 5.0        # best and worst of the last STALL_ROUNDS within this -> stop
-CHAIN_GATING_START_TIMESTAMP = "2026-12-26T19:41:02"  # speedcap90 review: rows before this used the old (biased) chain test
+CHAIN_GATING_START_TIMESTAMP = "2026-12-26T19:41:02"  # UTC, as evaluate_log.csv timestamps. speedcap90 review: rows before this used the old (biased) chain test
 
 
 def read_chain_log():
@@ -674,6 +674,19 @@ def read_chain_log():
                     float(r["chainv_peak_last60_deg"]), int(r["chainv_faults"]),
                     float(r["det_peak_angle_deg"])))
     return out
+
+
+def latest_swing_policy_chain():
+    """(ramp_s, n_reached, faults) of the most recent swing_policy row with chain columns, or None."""
+    try:
+        with open(LOG_PATH, newline="") as f:
+            rows = list(csv.DictReader(f))
+    except FileNotFoundError:
+        return None
+    for r in reversed(rows):
+        if r.get("model_path") == LATEST_MODEL_TAG and r.get("chainv_ramp_s"):
+            return float(r["chainv_ramp_s"]), int(r["chainv_n_reached_55"]), int(r.get("chainv_faults") or 0)
+    return None
 
 
 def chain_passes(row):
@@ -727,6 +740,12 @@ def main_chain():
         print(f"\n--- round {round_num} best_model, full chain (8 varied runs): ramp score {ramp:.0f} s, "
               f"reached 55 deg in {n55}/8, peak in last 60 s {peak:.1f} deg, faults {faults} ---")
         print(f"    (policy alone, informational only: peak {alone:.1f} deg)")
+        spc = latest_swing_policy_chain()
+        if spc:
+            note = "" if spc[0] <= ramp + 20 and spc[1] >= n55 else \
+                "  <-- WORSE than best_model: train.py will resume from best_model next round"
+            print(f"    (swing_policy round-end, full chain: ramp {spc[0]:.0f} s, reached 55 deg in {spc[1]}/8, "
+                  f"faults {spc[2]}){note}")
         sp = latest_swing_policy_row()
         if sp:
             print(f"    (swing_policy round-end, policy alone, informational only: peak {sp[0]:.1f} deg, "
@@ -750,4 +769,10 @@ def main_chain():
 
 
 if __name__ == "__main__":
+    import re as _re
+    _sel = _re.search(r"^SELECT_BEST_BY_CHAIN = (True|False)", open("train.py").read(), _re.M)
+    if _sel and (_sel.group(1) == "True") != CHAIN_GATING:
+        sys.exit(f"auto_train.py CHAIN_GATING = {CHAIN_GATING} but train.py SELECT_BEST_BY_CHAIN = "
+                 f"{_sel.group(1)} -- set both the same (otherwise best_model/ never changes, or is "
+                 f"replaced by the policy-alone score while gating on the chain).")
     main_chain() if CHAIN_GATING else main()

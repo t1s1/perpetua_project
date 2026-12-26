@@ -442,29 +442,37 @@ def _run_chain(model, vecnorm_path, runs, seconds, varied, PC, PS, mujoco, seed_
     stats = dict(handover=[], t30=[], t55=[], peak_last60=[], faults=0, t55_or_cap=[])
     for seed in range(1, runs + 1):
         env = SwingEnv(episode_seconds=seconds + 10, domain_randomization=varied, observation_noise=False)  # obs noise only touches obs[0], which the chain never reads
-        obs, _ = env.reset(seed=seed_base + seed if varied else seed)
+        run_seed = seed_base + seed if varied else seed   # speedcap90 review: drift/gyro draws follow the run's seed too
+        obs, _ = env.reset(seed=run_seed)
         env.data.qvel[env.swing_dof] = 0.0
         mujoco.mj_forward(env.model, env.data)
         obs = env._get_obs()
         dt = env.frame_skip * env.model.opt.timestep
         est = PS.SwingEstimator()
-        ctl = PS.SwingController(_Pol(), est, dt, seed=seed)
+        ctl = PS.SwingController(_Pol(), est, dt, seed=run_seed)
         easing = PS.TargetEasing()
-        grng = np.random.default_rng(10_000 + seed)
+        grng = np.random.default_rng(10_000 + run_seed)
+        # raw gyro = GYRO_SIGN * true rate + raw bias; the robot calibrates est.bias = GYRO_SIGN * mean(raw at rest)
         if varied:
             bias = np.deg2rad(grng.uniform(-CHAINV_GYRO_BIAS_MAX_DPS, CHAINV_GYRO_BIAS_MAX_DPS))
-            est.bias = bias + np.deg2rad(grng.uniform(-CHAINV_GYRO_CAL_RESID_DPS, CHAINV_GYRO_CAL_RESID_DPS))
+            est.bias = PC.GYRO_SIGN * (bias + np.deg2rad(grng.uniform(-CHAINV_GYRO_CAL_RESID_DPS, CHAINV_GYRO_CAL_RESID_DPS)))
             noise = np.deg2rad(CHAINV_GYRO_NOISE_DPS)
         else:
-            bias = est.bias = np.deg2rad(CHAIN_GYRO_BIAS_DPS)
+            bias = np.deg2rad(CHAIN_GYRO_BIAS_DPS)
+            est.bias = PC.GYRO_SIGN * bias
             noise = 0.0
         tr, th = [], None
         try:
             for k in range(int(seconds / dt)):
-                gyro = obs[1] + bias + (grng.normal(0.0, noise) if noise else 0.0)
-                lean_m, knee_m = np.degrees(obs[2]), np.degrees(obs[4])
+                gyro = PC.GYRO_SIGN * obs[1] + bias + (grng.normal(0.0, noise) if noise else 0.0)
+                # joint readings and commands rounded to servo counts, as on the robot and in sim_test.py
+                lean_m = PS.raw_to_lean_deg(PS.lean_deg_to_raw(np.degrees(obs[2])))
+                knee_m = PS.raw_to_knee_deg(PS.knee_deg_to_raw(np.degrees(obs[4])))
                 out = ctl.step(gyro, lean_m, knee_m, knee_m)
                 out = easing.apply(out, lean_m, knee_m, knee_m)
+                out = dict(out, lean=PS.raw_to_lean_deg(PS.lean_deg_to_raw(out["lean"])),
+                           knee_a=PS.raw_to_knee_deg(PS.knee_deg_to_raw(out["knee_a"])),
+                           knee_b=PS.raw_to_knee_deg(PS.knee_deg_to_raw(out["knee_b"])))
                 if th is None and out["mode"] == "POLICY":
                     th = k * dt
                 knee = 0.5 * (out["knee_a"] + out["knee_b"])
