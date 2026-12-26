@@ -229,12 +229,43 @@ L(1-cos th) + (L om)^2/2g in metres, ground truth; info["energy_shaping"]. Re-ze
 reset seed kick. Reward-only: resume from the current best. Watch: time to 30 deg falling; settled
 height not dropping (the (1-gamma)phi drain costs ~0.24/step at 50 deg).
 
+## Energy shaping reverted; R21 checkpoint rescued (2026-12-26)
+ENERGY_SHAPING_WEIGHT 100 made R22-R24 worse on every measure: best model settled 55 -> 29 deg,
+spreads ~50 deg, up to 7/15 failed starts, 30 deg at ~200-210 s. Set to 0 (code kept). Scan of
+R17-R21 checkpoints (4 det. runs, 2x air): all settle 50-56 deg, 30 deg at 150-165 s. Promoted
+swing_ppo_15288080_steps (R21: 56 deg, 159 s) into swing_policy and best_model; previous files in
+pre_rescue_backup_20261226/. Note: ramp-up varies mostly with the start -- the same seed reaches
+30 deg at ~121 s in every checkpoint, the slowest seed at ~210 s.
+
+## Starting posture test (2026-12-26)
+R21 model (15288080), 2x air, deterministic, starting from REST with the chosen lean/knee pose and
+either no push or a tiny +-0.03 rad/s one. Time to 30 deg swings wildly with tiny pushes for every
+pose (e.g. lean -5/knee -45: 325, 98, 336 s; lean 40/knee 0: never, never, 123 s). Least erratic:
+upright, knees tucked (lean 0, knee -45): 8 tiny pushes gave 102-204 s, mean ~145 s -- no better on
+average than now. Conclusion: no starting pose makes the policy's start reliably fast; the opening
+is a lottery on tiny initial conditions. Not modelled: the Pi's boot mode (real robot's start).
+Next: hybrid controller (deterministic phase pump for the opening), user OK with the art trade-off.
+
+## Hybrid controller built (2026-12-26)
+Opening pump tuned in the sim (boot wiggle to 3 deg from dead rest, then lean/knee bang-bang on
+sign(sin(phase + offset)), phase = atan2(-rate/w, angle), w = 2pi/2.9 s; 1,536 settings searched):
+best lean 258.75 deg, knee 247.5 deg, full stroke -> 30 deg in ~77 s at 2x air; robust: 68-90 s over
+1x-3x air, torso lead +-15%, leg lead +20%, head lead x1.5. A broad sweet spot (lean 225-292,
+knee 225-270 all within ~15 s).
+Pi: config.py PUMP_* (PUMP_ENABLE, PUMP_START_DEG 3, PUMP_HANDOVER_DEG 30, phases, amps,
+PUMP_PERIOD_S 2.9, PUMP_TIMEOUT_S 240); swing_core.SwingController modes BOOT -> PUMP -> POLICY.
+Training: swing_env handover_start_prob / handover_start_deg (start at a random 25-40 deg extreme,
+random pose); train.py HANDOVER_START_PROB 0.5 for rollouts only. Evaluation unchanged.
+Full-chain check, pi/sim_test.py (real Pi controller, dead rest, 2x air, R21 policy exported, not yet
+handover-trained): hybrid 30 deg at 77 s, 55 deg at 161 s, peak 59 -- vs policy alone 159 s / 255 s.
+sim_test now prints time to 30 deg. render_hybrid.py renders the chain to video (hybrid_run.mp4:
+pump from 10.7 s, policy from 89.6 s, 30 deg at 92 s, peak 59). pi/policy.npz in the branch is
+STILL main's -- export (pi/export_policy.py) before any robot run.
+
 ## Parked (not built)
 - Push detection: if the swing gains height faster than the robot's own pumping could explain
   (e.g. a visitor pushes it), stop or go limp. The policy has no memory, so a push would put it
   straight into "swinging"; the Pi's boot mode only runs below 10 deg. User: keep in back pocket.
-- Hybrid controller (phase-timed pump for ramp-up, hand over at ~30-35 deg): reserve for ramp-up;
-  needs the wall text's "nothing was programmed" changed.
 
 ## Run
 From this folder: `python auto_train.py`. If the warm start won't adapt,

@@ -128,8 +128,16 @@ class SwingController:
         self.vel = C.JOINT_VEL_EMA * raw_vel + (1 - C.JOINT_VEL_EMA) * self.vel
         self.t += self.dt
         self.peak_deg = max(self.peak_deg, abs(np.rad2deg(swing)))
-        if self.mode == "BOOT" and self.peak_deg >= C.BOOT_HANDOVER_DEG:
+        pump_on = getattr(C, "PUMP_ENABLE", False)
+        if self.mode == "BOOT" and pump_on and self.peak_deg >= C.PUMP_START_DEG:
+            self.mode = "PUMP"
+        elif self.mode == "BOOT" and not pump_on and self.peak_deg >= C.BOOT_HANDOVER_DEG:
             self.mode = "POLICY"
+        if self.mode == "PUMP" and self.peak_deg >= C.PUMP_HANDOVER_DEG:
+            self.mode = "POLICY"
+        if self.mode == "PUMP" and self.t > C.PUMP_TIMEOUT_S:
+            raise self.SafetyStop(f"pump did not reach {C.PUMP_HANDOVER_DEG} deg in {C.PUMP_TIMEOUT_S:.0f} s "
+                                  f"(peak {self.peak_deg:.1f})")
         if self.mode == "BOOT" and self.t > C.BOOT_TIMEOUT_S:
             raise self.SafetyStop(f"bootstrap did not reach {C.BOOT_HANDOVER_DEG} deg in {C.BOOT_TIMEOUT_S:.0f} s "
                                   f"(peak {self.peak_deg:.1f}); check GYRO_SIGN and that the lean joint moves freely")
@@ -158,6 +166,10 @@ class SwingController:
                 self.boot_state = -self.boot_state
                 self._since_flip = 0.0
             a = np.array([C.BOOT_AMP * self.boot_state, 0.0])
+        elif self.mode == "PUMP":
+            ph = np.arctan2(-swing_vel / (2 * np.pi / C.PUMP_PERIOD_S), swing)
+            a = np.array([C.PUMP_LEAN_AMP * np.sign(np.sin(ph + np.deg2rad(C.PUMP_LEAN_PHASE_DEG))),
+                          C.PUMP_KNEE_AMP * np.sign(np.sin(ph + np.deg2rad(C.PUMP_KNEE_PHASE_DEG)))])
         else:
             a = self.policy.act(obs)
         lean_t = action_to_target_deg(a[0], C.LEAN_RANGE_DEG)

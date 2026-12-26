@@ -77,4 +77,19 @@ BOOT_HYST_DPS = 0.5               # swing rate must pass +/- this to flip the le
 BOOT_AMP = 0.6                    # lean action amplitude during the bootstrap (1.0 = full travel; 0.35 also works, slower)
 BOOT_STALL_S = 3.0                # no swing-rate crossing for this long -> flip the lean anyway (some mass combinations never cross on their own)
 BOOT_HANDOVER_DEG = 10.0          # hand control to the policy once the swing has reached this
+# speedcap90 hybrid (2026-12-26, BRANCH_NOTES): a phase-timed pump runs between the boot wiggle and
+# the policy. Boot hands to PUMP at PUMP_START_DEG; PUMP hands to the policy at PUMP_HANDOVER_DEG.
+# Lean/knee each flip to the end of their range on sign(sin(phase + offset)), phase =
+# atan2(-rate / w, angle), w = 2*pi / PUMP_PERIOD_S. Tuned in the sim (as-built body, 90 deg/s,
+# 2x air): 30 deg in ~77 s from rest (68-90 s over 1x-3x air and +-15-20% weights), vs ~150 s
+# for the policy alone. PUMP_ENABLE = False restores boot -> policy at BOOT_HANDOVER_DEG.
+PUMP_ENABLE = True
+PUMP_START_DEG = 3.0
+PUMP_HANDOVER_DEG = 30.0
+PUMP_LEAN_PHASE_DEG = 258.75
+PUMP_KNEE_PHASE_DEG = 247.5
+PUMP_LEAN_AMP = 1.0                # action units (1.0 = full travel)
+PUMP_KNEE_AMP = 1.0
+PUMP_PERIOD_S = 2.9                # swing period used for the phase estimate
+PUMP_TIMEOUT_S = 240.0             # not at PUMP_HANDOVER_DEG by now -> fault
 BOOT_TIMEOUT_S = 150.0            # not there by now -> fault. Most likely a wrong GYRO_SIGN or a stuck joint.

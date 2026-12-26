@@ -125,6 +125,8 @@ _n = len(_ll)
 print(f"commanded lean (policy side, before any clip): max {_ll.max():.1f}, 99.9th pct {np.percentile(_ll, 99.9):.1f}, 99th {np.percentile(_ll, 99):.1f}, "
       f"fraction of time above 70: {100 * (_ll > 70).mean():.2f}%, above 78: {100 * (_ll > 78).mean():.2f}% "
       f"(last half: max {_ll[_n // 2:].max():.1f})")
+_t30 = next((i * dt for i in range(len(tr)) if abs(tr[i]) >= 30.0), None)
+print(f"time to first reach 30 deg (clearly swinging): {'never' if _t30 is None else f'{_t30:.0f} s'}")
 _t55 = next((i * dt for i in range(len(tr)) if abs(tr[i]) >= 55.0), None)
 print(f"time to first reach 55 deg: {'never' if _t55 is None else f'{_t55:.0f} s'}")
 print(f"drift={'on' if C.DRIFT_ENABLE else 'off'}  gyro bias={bias_dps} deg/s  ->  peak {peak:.1f} deg, "

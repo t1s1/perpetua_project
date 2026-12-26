@@ -1547,7 +1547,7 @@ JOINT_SPEED_LIMIT_DEG_S = 90.0
 # train.py's GAMMA. W = 100: ~1 reward per pump cycle at 10-20 deg (vs ~5 of
 # height reward per cycle at 10 deg); the (1-gamma)*phi drain at 50 deg is
 # ~0.24/step against ~0.8 height reward.
-ENERGY_SHAPING_WEIGHT = 100.0
+ENERGY_SHAPING_WEIGHT = 0.0  # OFF 2026-12-26: at 100 it made rounds R22-R24 worse on every measure (BRANCH_NOTES); code kept
 SHAPING_GAMMA = 0.997
 JOINT_SPEED_PENALTY_WEIGHT = 1.0
 JOINT_SPEED_PENALTY_STEP_CAP = 5.0
@@ -1557,8 +1557,15 @@ class SwingEnv(gym.Env):
     metadata = {"render_modes": []}
 
     def __init__(self, xml_path="swing_robot.xml", episode_seconds=360.0, frame_skip=4,
-                 domain_randomization=False, observation_noise=False):
+                 domain_randomization=False, observation_noise=False,
+                 handover_start_prob=0.0, handover_start_deg=(25.0, 40.0)):
         super().__init__()
+        # speedcap90 hybrid (2026-12-26): with this probability an episode starts mid-swing, held at a
+        # random extreme in handover_start_deg (either side, at rest) with a random lean/knee pose and
+        # matching commands -- a stand-in for the Pi's phase pump handing over at ~30 deg. Default
+        # off (evaluate.py etc. unchanged); train.py turns it on for rollouts only.
+        self._handover_start_prob = handover_start_prob
+        self._handover_start_deg = handover_start_deg
         # OFF by default, deliberately -- an instance-level opt-in, not tied
         # to the DOMAIN_RANDOMIZATION_ENABLED module constant above. Every
         # existing SwingEnv() call site across this project (evaluate.py,
@@ -1870,6 +1877,20 @@ class SwingEnv(gym.Env):
         # not memorize one fixed response.
         seed_kick = self.np_random.uniform(-0.08, 0.08)
         self.data.qvel[self.swing_dof] = seed_kick
+        if self._handover_start_prob > 0 and self.np_random.uniform() < self._handover_start_prob:
+            amp = np.radians(self.np_random.uniform(*self._handover_start_deg))
+            self.data.qpos[self.swing_qpos] = amp if self.np_random.uniform() < 0.5 else -amp
+            self.data.qvel[self.swing_dof] = 0.0
+            self.lean_cmd = float(self.np_random.uniform(*self.lean_ctrl_range))
+            self.knee_cmd = float(self.np_random.uniform(*self.knee_ctrl_range))
+            self.data.qpos[self.lean_qpos] = self.lean_cmd
+            self.data.qpos[self.knee_qpos] = self.knee_cmd
+            self.data.ctrl[self.lean_act] = self.lean_cmd
+            self.data.ctrl[self.knee_act] = self.knee_cmd
+            self.prev_cmd_norm = np.array([
+                2.0 * (self.lean_cmd - self.lean_ctrl_range[0]) / (self.lean_ctrl_range[1] - self.lean_ctrl_range[0]) - 1.0,
+                2.0 * (self.knee_cmd - self.knee_ctrl_range[0]) / (self.knee_ctrl_range[1] - self.knee_ctrl_range[0]) - 1.0,
+            ])
         mujoco.mj_forward(self.model, self.data)
         self.prev_potential = self._swing_potential()  # after the seed kick, so it isn't credited
         return self._apply_observation_noise(self._get_obs()), {}

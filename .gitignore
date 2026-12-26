@@ -18,3 +18,7 @@ evaluate_log*.csv
 checkpoint_scan*.csv
 knee45_scan.csv
 auto_train_run.log
+
+# renders
+*.mp4
+_render.xml

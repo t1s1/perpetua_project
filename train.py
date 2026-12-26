@@ -219,6 +219,10 @@ LOG_STD_MAX_STD = 0.6  # Upper bound -- stays under the point where a large
 # swing_env's 360 s default, so a slow ramp-up leaves less episode to earn
 # reward in and quick starts pay more. Evaluation (evaluate.py, EvalCallback)
 # keeps 360 s so the full ramp is still measured.
+# speedcap90 hybrid 2026-12-26: half the training episodes start mid-swing (25-40 deg, at an
+# extreme), practising the takeover from the Pi's phase pump at ~30 deg. The rest still start from a
+# tiny nudge, so the policy keeps its own ability to start from rest. Evaluation is unchanged.
+HANDOVER_START_PROB = 0.5
 TRAIN_EPISODE_SECONDS = 240.0  # speedcap90 2026-12-26: back to 240 after 180 did not help (R19-R21, BRANCH_NOTES); 360 before R10
 ENT_COEF = 0.005  # LOWERED AGAIN, 0.015 -> 0.005, alongside adding the
                 # LogStdClipCallback hard cap above -- see README 5.5a-xxii
@@ -555,7 +559,8 @@ def main():
     vec_env = make_vec_env(SwingEnv, n_envs=N_ENVS,
                             env_kwargs=dict(domain_randomization=DOMAIN_RANDOMIZATION_ENABLED,
                                              observation_noise=OBSERVATION_NOISE_ENABLED,
-                                             episode_seconds=TRAIN_EPISODE_SECONDS))
+                                             episode_seconds=TRAIN_EPISODE_SECONDS,
+                                             handover_start_prob=HANDOVER_START_PROB))
 
     resuming = os.path.exists(MODEL_PATH + ".zip") and os.path.exists(VECNORM_PATH)
     if resuming:
