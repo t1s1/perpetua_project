@@ -1,3 +1,5 @@
+# HISTORICAL (speedcap90 review, 2026-12-26): written for an older swing_robot.xml; it stops at an
+# AssertionError on the current model. Kept for the record (results in BRANCH_NOTES.md / README.md).
 """
 Run the deployed pipeline (same as investigate_mass_combinations.py) on the user's REAL planned
 mass sets from "Perpetua size and weight.xlsx", to see whether they correlate with the sim.

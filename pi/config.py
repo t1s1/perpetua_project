@@ -30,9 +30,9 @@ TORQUE_LIMIT_KNEE = 600           # each knee (~5.6 N*m). Was 290 (the sim's 5.4
 SERVO_SPEED = 1024                # raw steps/s = 90 deg/s x 4096/360 (speedcap90 branch; main uses 3000, effectively max)
 LEAN_CMD_MIN_DEG = -5.0           # software floor on the commanded lean (forward limit). The policy asks for down to -5 (the trained limit), but in the sim a floor of
                                   # -2 or even 0 builds the swing just as well (README 5.9aj), so -2 is a good value if a mechanical forward stop sits near -8.
-LEAN_CMD_MAX_DEG = 70.0          # software ceiling on the commanded lean (the policy's range is up to 80, but in the sim it asks for more than ~65 only
+LEAN_CMD_MAX_DEG = 75.0          # speedcap90 2026-12-26: 70 -> 75 (user: lighter torso now, less force on the cord stop; cord taut ~85, sag 2-5). Software ceiling on the commanded lean (the policy's range is up to 80, but in the sim it asks for more than ~65 only
                                   # at start-up: max 75.7, 99th percentile 63; clipping at 70-78 changed nothing, README 5.9aj). Keeps the torso clear of the cord stop.
-TARGET_TAU_S = 0.10              # easing: smoothing time constant (s) on the commanded targets; 0 = off. Sim (5.9aj): 0.10 costs ~nothing,
+TARGET_TAU_S = 0.0               # speedcap90 review: OFF -- the 90 deg/s ramp in swing_core already smooths, and this extra lag (untested in the sim chain) stopped the swing reaching 55 deg. Previous line: TARGET_TAU_S = 0.10              # easing: smoothing time constant (s) on the commanded targets; 0 = off. Sim (5.9aj): 0.10 costs ~nothing,
                                   # 0.15-0.20 costs some build-up speed. Do NOT also lower SERVO_ACC much: stacked easing raised the angle-estimate error to ~4.5 deg,
                                   # and SERVO_ACC <= 30 breaks the self-excited start.
 SERVO_ACC = 150                  # 0-254, units of 100 steps/s^2; lower = gentler/less robotic. TUNE.
@@ -56,13 +56,13 @@ DRIFT_MAX_DEG = 5.0               # hard clip on each knee's offset
 DRIFT_TAU_S = 5.0                 # correlation time
 DRIFT_STD_DEG = 2.5               # stationary std before clipping
 
-# ---- safety (run ends and servos RELAX immediately) ----
+# ---- safety (SafetyStop: run_swing.py abandons the cycle, returns to the zero pose, settles and retries) ----
 MAX_SWING_DEG = 90.0              # training stops/penalizes beyond ~75; 90 is a generous hard stop
 MAX_COMM_FAILS = 5                # consecutive failed bus/IMU reads
 
 # ---- cycle (README 5.9u): run -> passive settle -> re-zero -> repeat ----
 HOLD_SECONDS = 30                # time spent NEAR THE TARGET swing (not pushing higher, not letting it fall) before going passive. PLACEHOLDER: adjust.
-HOLD_MIN_DEG = 55.0               # the swing counts as 'at target' while its recent peak is at least this (sim target 62.5, policy settles ~72-75)
+HOLD_MIN_DEG = 50.0               # the swing counts as 'at target' while its recent peak is at least this. speedcap90 review: 55 -> 50. This policy (90 deg/s, 2x air) settles at ~60-65 deg; in the sim chain 55 was held in every run up to ~2.4x air but never at ~3.3x air (late peaks ~50), which would time out every cycle (ACTIVE_MAX_SECONDS). Previous line: HOLD_MIN_DEG = 55.0               # the swing counts as 'at target' while its recent peak is at least this (sim target 62.5, policy settles ~72-75)
 HOLD_WINDOW_S = 5.0               # 'recent peak' = largest |angle| over this window (about one swing period)
 ACTIVE_MAX_SECONDS = 900          # build-up + hold may not exceed this; if the target is never reached it is treated as a fault
 REST_RATE_DPS = 20.0              # "stopped" = |gyro rate| below this ...

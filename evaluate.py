@@ -386,8 +386,8 @@ EXPECTED_HEADER = [
     # Means over runs that got there (blank if none); faults = SafetyStops (e.g. pump timeout).
     "chain_handover_s", "chain_time_to_30deg_s", "chain_time_to_55deg_s", "chain_n_reached_55",
     "chain_peak_last60_deg", "chain_faults",
-    # Same chain over CHAINV_RUNS VARIED runs: domain-randomized physics (air 1x-3x, masses) plus sensor
-    # noise, a FIXED set of seeds (identical every round, so rounds compare fairly). chainv_ramp_s =
+    # Same chain over CHAINV_RUNS VARIED runs: domain-randomized physics (air 1x-3x, masses) plus gyro
+    # bias / calibration error / noise, a FIXED set of seeds (identical every round, so rounds compare fairly). chainv_ramp_s =
     # mean time to CHAIN_REAL_SWING_DEG, counting a run that never gets there as CHAIN_SECONDS -- one
     # number for "how fast, and does it get there at all", lower is better. auto_train.py gates on it.
     "chainv_ramp_s", "chainv_n_reached_55", "chainv_peak_last60_deg", "chainv_faults",
@@ -398,12 +398,19 @@ CHAIN_RUNS = 4
 CHAIN_SECONDS = 300.0
 CHAIN_REAL_SWING_DEG = 55.0
 CHAINV_RUNS = 8
-CHAINV_SEED_BASE = 1000
+CHAINV_SEED_BASE = 3000   # speedcap90 review: was 1000, the seeds the checkpoint scan picked 18435504 on (biased)
+CHAIN_GYRO_BIAS_DPS = 0.05        # nominal runs: as pi/sim_test.py -- a constant bias, perfectly calibrated out
+CHAINV_GYRO_BIAS_MAX_DPS = 0.2    # varied runs: true bias uniform in +/- this ...
+CHAINV_GYRO_CAL_RESID_DPS = 0.02  # ... still-hang calibration off by up to +/- this (what's left drifts the angle)
+CHAINV_GYRO_NOISE_DPS = 0.1       # ... plus white noise on each gyro sample (std)
 
 
-def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS, varied=False):
+def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS, varied=False, seed_base=None):
     """What a viewer sees: the real Pi controller code driving the sim from dead rest.
-    Returns dict(handover, t30, t55, n55, peak_last60, faults) -- times are means over runs."""
+    Returns dict(handover, t30, t55, n55, peak_last60, faults) -- times are means over runs.
+    speedcap90 review fixes: no random kicks (dead rest, as sim_test.py), the gyro bias is calibrated
+    out as on the robot (varied runs: imperfectly, plus sample noise), and the targets go through
+    run_swing.py's own post-controller step (swing_core.TargetEasing)."""
     import sys as _sys
     import mujoco
     _pi = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pi")
@@ -411,6 +418,18 @@ def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS, varie
         _sys.path.insert(0, _pi)
     import config as PC
     import swing_core as PS
+    import swing_env as _se
+    assert PC.MAX_JOINT_SPEED_DEG_S == _se.MAX_JOINT_SPEED_DEG_S, "pi/config and swing_env joint speed limits differ"
+    _kick = _se.DISTURBANCE_PROB_PER_STEP
+    _se.DISTURBANCE_PROB_PER_STEP = 0.0
+    try:
+        return _run_chain(model, vecnorm_path, runs, seconds, varied, PC, PS, mujoco,
+                          CHAINV_SEED_BASE if seed_base is None else seed_base)
+    finally:
+        _se.DISTURBANCE_PROB_PER_STEP = _kick
+
+
+def _run_chain(model, vecnorm_path, runs, seconds, varied, PC, PS, mujoco, seed_base):
     vn = VecNormalize.load(vecnorm_path, DummyVecEnv([lambda: SwingEnv()]))
     vn.training = False
 
@@ -422,17 +441,30 @@ def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS, varie
     lr, kr = PC.LEAN_RANGE_DEG, PC.KNEE_RANGE_DEG
     stats = dict(handover=[], t30=[], t55=[], peak_last60=[], faults=0, t55_or_cap=[])
     for seed in range(1, runs + 1):
-        env = SwingEnv(episode_seconds=seconds + 10, domain_randomization=varied, observation_noise=varied)
-        obs, _ = env.reset(seed=CHAINV_SEED_BASE + seed if varied else seed)
+        env = SwingEnv(episode_seconds=seconds + 10, domain_randomization=varied, observation_noise=False)  # obs noise only touches obs[0], which the chain never reads
+        obs, _ = env.reset(seed=seed_base + seed if varied else seed)
         env.data.qvel[env.swing_dof] = 0.0
         mujoco.mj_forward(env.model, env.data)
         obs = env._get_obs()
         dt = env.frame_skip * env.model.opt.timestep
-        ctl = PS.SwingController(_Pol(), PS.SwingEstimator(), dt, seed=seed)
+        est = PS.SwingEstimator()
+        ctl = PS.SwingController(_Pol(), est, dt, seed=seed)
+        easing = PS.TargetEasing()
+        grng = np.random.default_rng(10_000 + seed)
+        if varied:
+            bias = np.deg2rad(grng.uniform(-CHAINV_GYRO_BIAS_MAX_DPS, CHAINV_GYRO_BIAS_MAX_DPS))
+            est.bias = bias + np.deg2rad(grng.uniform(-CHAINV_GYRO_CAL_RESID_DPS, CHAINV_GYRO_CAL_RESID_DPS))
+            noise = np.deg2rad(CHAINV_GYRO_NOISE_DPS)
+        else:
+            bias = est.bias = np.deg2rad(CHAIN_GYRO_BIAS_DPS)
+            noise = 0.0
         tr, th = [], None
         try:
             for k in range(int(seconds / dt)):
-                out = ctl.step(obs[1] + np.deg2rad(0.05), np.degrees(obs[2]), np.degrees(obs[4]), np.degrees(obs[4]))
+                gyro = obs[1] + bias + (grng.normal(0.0, noise) if noise else 0.0)
+                lean_m, knee_m = np.degrees(obs[2]), np.degrees(obs[4])
+                out = ctl.step(gyro, lean_m, knee_m, knee_m)
+                out = easing.apply(out, lean_m, knee_m, knee_m)
                 if th is None and out["mode"] == "POLICY":
                     th = k * dt
                 knee = 0.5 * (out["knee_a"] + out["knee_b"])
@@ -586,7 +618,7 @@ def evaluate_and_log(model_path, vecnorm_path):
           f"({CHAIN_REAL_SWING_DEG:.0f} deg) {fmt_c(chain['t55'])} ({chain['n55']}/{CHAIN_RUNS} runs), "
           f"peak in last 60 s {chain['peak_last60']:.1f} deg, faults {chain['faults']}")
     chainv = run_chain(model, vecnorm_path, runs=CHAINV_RUNS, varied=True)
-    print(f"full Pi chain, {CHAINV_RUNS} VARIED runs (random physics + sensor noise, fixed seeds): ramp score "
+    print(f"full Pi chain, {CHAINV_RUNS} VARIED runs (random physics + gyro error, fixed seeds): ramp score "
           f"{chainv['ramp']:.0f} s (mean time to {CHAIN_REAL_SWING_DEG:.0f} deg, never = {CHAIN_SECONDS:.0f} s), "
           f"reached in {chainv['n55']}/{CHAINV_RUNS}, peak in last 60 s {chainv['peak_last60']:.1f} deg, "
           f"faults {chainv['faults']}")

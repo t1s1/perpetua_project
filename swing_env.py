@@ -1392,7 +1392,7 @@ DISTURBANCE_MAX_KICK = 0.15         # rad/s added (or subtracted, random sign)
 # one opt-in call site, not a global switch.
 DOMAIN_RANDOMIZATION_ENABLED = True
 DOMAIN_RANDOMIZATION_RANGES = {
-    # mass, kg -- baseline (current swing_robot.xml): rope 0.5, seat 1.5,
+    # mass, kg -- baseline: see _MASS_BASELINE below (as-built, speedcap90); rope 0.5, seat 1.5,
     # torso 3.0, head 0.4, leg 1.5
     "rope_mass": (0.25, 1.0),
     "seat_mass": (0.75, 2.5),
@@ -1410,7 +1410,7 @@ DOMAIN_RANDOMIZATION_RANGES = {
     "swing_damping": (0.005, 0.04),
     "lean_damping": (0.02, 0.2),
     "knee_damping": (0.05, 0.8),
-    # air density, kg/m^3 -- baseline: 0.0 (no drag modeled before 5.9v)
+    # air density, kg/m^3 -- baseline: 2.4 (2x real air, for the fabric) since speedcap90 2026-12-24; 0.0 before 5.9v
     "air_density": (1.2, 3.6),  # speedcap90 2026-12-24: 1x-3x real air around the 2.4 nominal (fabric); was (1.2, 2.4)
 }
 _MASS_BASELINE = dict(rope_mass=0.5, seat_mass=1.5, torso_mass=0.47, torso_lead_mass=0.75, head_mass=0.15, head_lead_mass=0.06, leg_mass=1.0)

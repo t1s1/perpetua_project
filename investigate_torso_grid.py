@@ -1,3 +1,5 @@
+# HISTORICAL (speedcap90 review, 2026-12-26): written for an older swing_robot.xml; it stops at an
+# AssertionError on the current model. Kept for the record (results in BRANCH_NOTES.md / README.md).
 import sys, json, os, numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.chdir(os.path.dirname(os.path.abspath(__file__)))

@@ -24,3 +24,5 @@ auto_train_run.log
 # renders
 *.mp4
 _render.xml
+pi/policy_main_6input_backup.npz
+best_model_candidate/

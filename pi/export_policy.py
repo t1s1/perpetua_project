@@ -5,7 +5,7 @@ numpy (no torch / stable-baselines3 / mujoco).
 Run on the machine that has the project (NOT on the Pi), from the project root:
     python3 pi/export_policy.py [best_model/best_model.zip] [best_model/best_vec_normalize.pkl] [pi/policy.npz]
 
-What gets saved: the 6-64-64-2 tanh MLP weights, plus the VecNormalize
+What gets saved: the N-64-64-2 tanh MLP weights (N = 8 observations on speedcap90; 6 on older policies), plus the VecNormalize
 observation mean/var/clip. Deterministic action = clip(MLP(normalized obs), -1, 1),
 exactly what PPO.predict(deterministic=True) does in this project's action space.
 The script re-checks its own numpy forward pass against SB3 on random

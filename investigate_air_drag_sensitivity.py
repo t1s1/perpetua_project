@@ -1,3 +1,5 @@
+# HISTORICAL (speedcap90 review, 2026-12-26): written for an older swing_robot.xml; it stops at an
+# AssertionError on the current model. Kept for the record (results in BRANCH_NOTES.md / README.md).
 """
 Air-drag sensitivity sweep. Adds MuJoCo's built-in fluid (aerodynamic
 drag) model to swing_robot.xml via <option density="..." viscosity="..."/>

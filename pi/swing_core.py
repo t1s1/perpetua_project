@@ -139,7 +139,8 @@ class SwingController:
             raise self.SafetyStop(f"pump did not reach {C.PUMP_HANDOVER_DEG} deg in {C.PUMP_TIMEOUT_S:.0f} s "
                                   f"(peak {self.peak_deg:.1f})")
         if self.mode == "BOOT" and self.t > C.BOOT_TIMEOUT_S:
-            raise self.SafetyStop(f"bootstrap did not reach {C.BOOT_HANDOVER_DEG} deg in {C.BOOT_TIMEOUT_S:.0f} s "
+            boot_end = C.PUMP_START_DEG if pump_on else C.BOOT_HANDOVER_DEG
+            raise self.SafetyStop(f"bootstrap did not reach {boot_end} deg in {C.BOOT_TIMEOUT_S:.0f} s "
                                   f"(peak {self.peak_deg:.1f}); check GYRO_SIGN and that the lean joint moves freely")
         self._win.append(abs(np.rad2deg(swing)))
         if len(self._win) > int(C.HOLD_WINDOW_S / self.dt):
@@ -174,6 +175,9 @@ class SwingController:
             a = self.policy.act(obs)
         lean_t = action_to_target_deg(a[0], C.LEAN_RANGE_DEG)
         knee_t = action_to_target_deg(a[1], C.KNEE_RANGE_DEG)
+        # speedcap90 review fix: the hardware lean limits apply HERE, before the ramp, so self.cmd -- and the
+        # policy's obs[6] -- is the command the servo really gets (run_swing.py used to clip after, unseen).
+        lean_t = float(np.clip(lean_t, C.LEAN_CMD_MIN_DEG, C.LEAN_CMD_MAX_DEG))
         step_deg = C.MAX_JOINT_SPEED_DEG_S * self.dt          # speedcap90: same slew limit as training
         self.cmd = self.cmd + np.clip(np.array([lean_t, knee_t]) - self.cmd, -step_deg, step_deg)
         lean_t, knee_t = float(self.cmd[0]), float(self.cmd[1])
@@ -183,6 +187,31 @@ class SwingController:
                     knee_a=float(np.clip(knee_t + d[0], lo, hi)),
                     knee_b=float(np.clip(knee_t + d[1], lo, hi)),
                     swing_deg=float(np.rad2deg(swing)), action=a, mode=self.mode, hold_s=self.hold_s)
+
+
+# ---------- what happens to the targets between the controller and the servos ----------
+class TargetEasing:
+    """speedcap90 review fix: the steps run_swing.py applies after SwingController.step -- optional
+    first-order easing (TARGET_TAU_S, now 0 = off) and the lean floor/ceiling (a no-op now that the
+    controller clips first, kept as a last guard). Shared so sim_test.py and evaluate.py test exactly
+    the path the robot runs. One instance per active run."""
+
+    def __init__(self):
+        self.tgt = None
+
+    def apply(self, out, lean_deg, knee_a_deg, knee_b_deg):
+        if C.TARGET_TAU_S > 0:
+            if self.tgt is None:
+                self.tgt = [lean_deg, knee_a_deg, knee_b_deg]   # start from where the joints are: no jump
+            dt = 1.0 / C.CONTROL_HZ
+            alpha = dt / (C.TARGET_TAU_S + dt)
+            self.tgt = [t + (r - t) * alpha for t, r in zip(self.tgt, (out["lean"], out["knee_a"], out["knee_b"]))]
+            out = dict(out, lean=self.tgt[0], knee_a=self.tgt[1], knee_b=self.tgt[2])
+        if out["lean"] > C.LEAN_CMD_MAX_DEG:
+            out = dict(out, lean=C.LEAN_CMD_MAX_DEG)
+        elif out["lean"] < C.LEAN_CMD_MIN_DEG:
+            out = dict(out, lean=C.LEAN_CMD_MIN_DEG)
+        return out
 
 
 # ---------- rest detection (README 5.9u) ----------

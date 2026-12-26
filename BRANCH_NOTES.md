@@ -2,13 +2,18 @@
 
 Goal: slower, more human-speed motion. Exploratory; `main` is untouched.
 
-## Changes vs main
-- `swing_env.py`: `MAX_JOINT_SPEED_DEG_S = 90` slew-limits the commanded lean/knee
-  targets (every SwingEnv in this branch: training, eval, watch). 0 restores main's behavior.
-- `pi/config.py`: `SERVO_SPEED = 1024` raw steps/s (= 90 deg/s), the same cap on the real servos.
-- `swing_policy.zip` / `vec_normalize.pkl` / `best_model/` seeded from main's best_model
-  (warm start; obs/action shapes unchanged, so train.py just resumes).
-- No `evaluate_log.csv` / `checkpoints/` (gitignored): auto_train.py's checks start fresh here.
+## Changes vs main (current state, 2026-12-26 -- the dated sections below are the history)
+- Joint speed: commands slew-limited to 90 deg/s (`swing_env.MAX_JOINT_SPEED_DEG_S`, `pi/config`
+  same value, asserted equal in the sim tests) plus a penalty on actual joint speed over 90 deg/s.
+- Observations 6 -> 8 (adds the ramped lean/knee commands). Main's old policies won't load.
+- Body: as-built masses; 2x air drag in the nominal model; randomization re-centred (air 1x-3x).
+- Training: action-rate penalty on the ramped command; half of rollouts start mid-swing (handover).
+- Pi: hybrid controller BOOT -> PUMP (phase-keyed) -> POLICY at 30 deg; lean limits applied inside
+  the controller; TARGET_TAU_S easing off; HOLD_MIN_DEG 50. `swing_core.TargetEasing` is shared by
+  run_swing.py, sim_test.py and evaluate.py so the tests run the robot's real path.
+- Evaluation/selection: evaluate.py logs full-chain columns; promote_by_chain.py picks best_model/
+  by the full chain each round; auto_train.py gates on the varied full-chain ramp score.
+- best_model/ = checkpoint 18435504; pi/policy.npz exported from it (8 inputs).
 
 ## Measured before branching (2026-12-12)
 - Current policy with commands slew-limited to 90 deg/s (`pi/sim_test.py`, RATE_LEAN=RATE_KNEE=90):
@@ -184,8 +189,7 @@ Pi side: pi/swing_core.SwingController now ramps the lean/knee commands itself a
 config.MAX_JOINT_SPEED_DEG_S (90, must equal swing_env's), starting from the measured pose, and
 feeds them to the policy as obs[6:8]; servo SERVO_SPEED stays as a backstop. export_policy.py
 handles 6 or 8 inputs. Checked: controller passes 8 values, commands move 1.8 deg/step.
-pi/policy.npz in this branch is still main's 6-input policy and will NOT load against the new
-controller -- export a branch policy (pi/export_policy.py) before any robot run from this folder.
+[Superseded 2026-12-26: pi/policy.npz is now exported from the branch's best_model.]
 
 ## Weight check redone in drag (2026-12-25)
 Crude pump, 2x air (nominal), 90 deg/s strokes, as-built body, one weight changed at a time.
@@ -259,8 +263,8 @@ random pose); train.py HANDOVER_START_PROB 0.5 for rollouts only. Evaluation unc
 Full-chain check, pi/sim_test.py (real Pi controller, dead rest, 2x air, R21 policy exported, not yet
 handover-trained): hybrid 30 deg at 77 s, 55 deg at 161 s, peak 59 -- vs policy alone 159 s / 255 s.
 sim_test now prints time to 30 deg. render_hybrid.py renders the chain to video (hybrid_run.mp4:
-pump from 10.7 s, policy from 89.6 s, 30 deg at 92 s, peak 59). pi/policy.npz in the branch is
-STILL main's -- export (pi/export_policy.py) before any robot run.
+pump from 10.7 s, policy from 89.6 s, 30 deg at 92 s, peak 59). [Superseded 2026-12-26: pi/policy.npz
+is now exported from the branch's best_model.]
 
 ## Pump vs rope length (2026-12-26)
 Pump settings unchanged, 2x air, dead rest: 30 deg at 42 s (1.75 m rope), 56 s (2.0 m), 77 s (2.25 m),
@@ -299,6 +303,25 @@ re-exported from it (8 inputs; main's old 6-input file kept as pi/policy_main_6i
 pi/sim_test.py, dead rest, 2x air: 30 deg at 77 s, 55 deg at 127 s, peak 65.6 deg.
 Note: train.py re-scores best_model on startup by the policy-alone reward, so the next training run
 can replace it with any checkpoint that beats that score, whatever its full-chain score.
+
+## Pre-merge review fixes (2026-12-26)
+An independent review found: latest work uncommitted; run_swing.py eased (TARGET_TAU_S 0.1) and clipped
+lean at 70 AFTER the controller, untested -- with both, the swing never reached 55 deg in the sim.
+Fixed: easing off; lean limits inside SwingController (so obs[6] = what the servo gets); shared
+swing_core.TargetEasing used by run_swing.py, sim_test.py and evaluate.py. Pump re-checked under the
+70 deg limit (25-setting grid): current phases still best. sim_test: 30 deg 77 s, 55 deg 130 s, peak 64.
+Chain test fixed: gyro bias calibrated out (varied runs: bias +/-0.2, cal error +/-0.02, noise 0.1
+deg/s), no random kicks, new gating seeds 3001-3008. 18435504 re-baselined: 4 nominal 55 deg at 130 s,
+peak 65; 8 varied ramp 155 s (7/8), no faults. CHAIN_TARGET_RAMP_S 180 -> 140; gating ignores rows
+before CHAIN_GATING_START_TIMESTAMP. HOLD_MIN_DEG 55 -> 50 (55 never held at ~3.3x air).
+best_model/ now chosen by promote_by_chain.py (16 varied runs, seeds 5001-5016) between train.py and
+evaluate.py; train.py's EvalCallback writes best_model_candidate/ (SELECT_BEST_BY_CHAIN). Tested both
+keep and promote paths. Text fixes; 5 investigate_* scripts marked HISTORICAL (fail on current xml).
+
+## Lean ceiling 70 -> 75 (2026-12-26)
+User: torso is lighter now, so less force on the cord stop (taut ~85 deg). LEAN_CMD_MAX_DEG = 75.
+sim_test: 30 deg 77 s, 55 deg 127 s, peak 65. Chain: nominal 55 deg at 127 s; varied ramp 151 s (7/8),
+no faults. Pump phases re-checked at 75: current settings still best (within 1-3 s of neighbours).
 
 ## Parked (not built)
 - Push detection: if the swing gains height faster than the robot's own pumping could explain

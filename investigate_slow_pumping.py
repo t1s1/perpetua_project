@@ -1,3 +1,5 @@
+# HISTORICAL (speedcap90 review, 2026-12-26): written for an older swing_robot.xml; it stops at an
+# AssertionError on the current model. Kept for the record (results in BRANCH_NOTES.md / README.md).
 """Run from the project root: python investigate_slow_pumping.py '["base", [3.0, 0.06]]'  (keys: "base" or [torso_kg, CoM_height_m]).
 Can the robot pump to 67.5 deg with ACTUAL lean/knee speed held near 90 deg/s?
 Phase-keyed bang-bang pump (lean + knee), commanded targets slew-limited; search

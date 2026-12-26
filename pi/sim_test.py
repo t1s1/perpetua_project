@@ -8,8 +8,10 @@ mistakes before any hardware is involved. Run from the PROJECT ROOT:
 The "sensors" it feeds the controller are deliberately hardware-like: gyro =
 true swing rate + a constant bias, swing angle only from integrating that
 gyro, joint angles quantized to servo counts (and commands quantized the same
-way), joint velocity by finite difference. Optional env vars RATE_LEAN / RATE_KNEE (deg/s) slew-limit the commands to mimic slower real servos. Compare the printed peak/steady
-angle with evaluate.py's (about 74 deg peak, reward ~9-10k).
+way), joint velocity by finite difference. Optional env vars RATE_LEAN / RATE_KNEE (deg/s) slew-limit the commands to mimic slower real servos.
+speedcap90: runs the full hybrid chain (boot -> pump -> policy) and, after the controller, the same
+TargetEasing step run_swing.py uses, so this tests the robot's real path. Compare time to 30/55 deg
+with evaluate.py's chain_* columns.
 """
 import os
 import sys
@@ -23,6 +25,7 @@ import swing_core as S
 import swing_env
 swing_env.DISTURBANCE_PROB_PER_STEP = 0.0   # real hardware has no random kicks; test from dead rest
 from swing_env import SwingEnv
+assert C.MAX_JOINT_SPEED_DEG_S == swing_env.MAX_JOINT_SPEED_DEG_S, "pi/config and swing_env joint speed limits differ"
 
 secs = float(sys.argv[1]) if len(sys.argv) > 1 else 200.0
 C.HOLD_SECONDS = float(os.environ.get('HOLD_S', '60'))
@@ -63,7 +66,7 @@ RATE_LEAN = float(os.environ.get('RATE_LEAN', '0'))   # deg/s servo speed limit 
 RATE_KNEE = float(os.environ.get('RATE_KNEE', '0'))
 ACC_LEAN = float(os.environ.get('ACC_LEAN', '0'))     # deg/s^2 servo acceleration limit (servo ACC register x 100 / 11.378); 0 = none
 ACC_KNEE = float(os.environ.get('ACC_KNEE', '0'))
-TAU = float(os.environ.get('TAU', '0'))               # s, first-order smoothing of the commanded targets; 0 = none
+easing = S.TargetEasing()                            # speedcap90: run_swing.py's post-controller step (config TARGET_TAU_S + lean limits)
 LEAN_CLIP = float(os.environ.get('LEAN_CLIP', '1000'))   # deg: ceiling on the commanded lean (e.g. 77 so the torso stays clear of the cord stop)
 LEAN_MIN = float(os.environ.get('LEAN_MIN', '-1000'))     # deg: floor on the commanded lean (a forward stop at this angle)
 LEAN_OFF = float(os.environ.get('LEAN_OFF', '0'))    # deg: the servo's "0" is really this far from the sim's vertical (+ = more reclined)
@@ -82,11 +85,9 @@ for k in range(int(secs / dt)):
     if EXACT:
         est.angle = obs[0]; est._prev_rate = obs[1] + true_bias - est.bias
     out = ctl.step(gyro, S.raw_to_lean_deg(lean_raw) - LEAN_OFF, S.raw_to_knee_deg(knee_raw), S.raw_to_knee_deg(knee_raw))
+    out = easing.apply(out, S.raw_to_lean_deg(lean_raw) - LEAN_OFF, S.raw_to_knee_deg(knee_raw), S.raw_to_knee_deg(knee_raw))
     lean_cmd = S.raw_to_lean_deg(S.lean_deg_to_raw(out["lean"]))
     knee_cmd = 0.5 * (S.raw_to_knee_deg(S.knee_deg_to_raw(out["knee_a"])) + S.raw_to_knee_deg(S.knee_deg_to_raw(out["knee_b"])))
-    if TAU:                                              # first-order smoothing of the commanded targets
-        lean_f += (lean_cmd - lean_f) * dt / (TAU + dt); knee_f += (knee_cmd - knee_f) * dt / (TAU + dt)
-        lean_cmd, knee_cmd = lean_f, knee_f
     if ACC_LEAN:                                         # servo trapezoid profile: speed limit RATE, accel limit ACC (deg/s^2)
         e = lean_cmd - lean_pos
         v_des = np.sign(e) * min(RATE_LEAN or 1e9, (2 * ACC_LEAN * abs(e)) ** 0.5)
@@ -122,7 +123,7 @@ if os.environ.get("DUMP"):
     np.savez(os.environ["DUMP"], cmd=np.array(dump_cmd), swing=tr, dt=dt)
 _ll = np.array(lean_log)
 _n = len(_ll)
-print(f"commanded lean (policy side, before any clip): max {_ll.max():.1f}, 99.9th pct {np.percentile(_ll, 99.9):.1f}, 99th {np.percentile(_ll, 99):.1f}, "
+print(f"commanded lean (as sent to the servo): max {_ll.max():.1f}, 99.9th pct {np.percentile(_ll, 99.9):.1f}, 99th {np.percentile(_ll, 99):.1f}, "
       f"fraction of time above 70: {100 * (_ll > 70).mean():.2f}%, above 78: {100 * (_ll > 78).mean():.2f}% "
       f"(last half: max {_ll[_n // 2:].max():.1f})")
 _t30 = next((i * dt for i in range(len(tr)) if abs(tr[i]) >= 30.0), None)

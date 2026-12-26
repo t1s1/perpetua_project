@@ -367,6 +367,13 @@ MODEL_PATH = "swing_policy"
 VECNORM_PATH = "vec_normalize.pkl"
 CHECKPOINT_DIR = "checkpoints"
 BEST_MODEL_DIR = "best_model"
+# speedcap90 review: best_model/ is now chosen by the FULL Pi chain (promote_by_chain.py, run by
+# auto_train.py after each round), not by this script's policy-alone EvalCallback, which kept
+# replacing chain-good models that rely on the pump to start. With this on, EvalCallback only
+# writes a round CANDIDATE to CANDIDATE_DIR. False = the old behaviour (EvalCallback writes best_model/).
+SELECT_BEST_BY_CHAIN = True
+CANDIDATE_DIR = "best_model_candidate"
+EVAL_BEST_DIR = CANDIDATE_DIR if SELECT_BEST_BY_CHAIN else BEST_MODEL_DIR
 N_EVAL_EPISODES_FOR_BEST = 10  # speedcap90 2026-12-25: 5 -> 10 (BRANCH_NOTES); 5-run checks kept swapping a good best_model for a lucky worse one (R6, R12). Previous line: N_EVAL_EPISODES_FOR_BEST = 5  # was 3. Raised to match evaluate.py's own
                                 # N_EVAL_EPISODES: the "is this a new best"
                                 # gate that decides whether to overwrite
@@ -664,11 +671,11 @@ def main():
     eval_env = VecNormalize(eval_env, norm_obs=True, norm_reward=False, training=False)
 
     save_vecnorm_on_best = SaveVecNormalizeOnBest(
-        vec_env, os.path.join(BEST_MODEL_DIR, "best_vec_normalize.pkl")
+        vec_env, os.path.join(EVAL_BEST_DIR, "best_vec_normalize.pkl")
     )
     eval_callback = EvalCallback(
         eval_env,
-        best_model_save_path=BEST_MODEL_DIR,
+        best_model_save_path=EVAL_BEST_DIR,
         log_path="eval_logs",
         eval_freq=max(40_000 // N_ENVS, 1),  # speedcap90: 20k -> 40k, halved to offset the doubled episode count
         n_eval_episodes=N_EVAL_EPISODES_FOR_BEST,
@@ -686,8 +693,8 @@ def main():
     # point of the safety net. If a best_model already exists on disk,
     # evaluate it now and seed the callback's baseline with its real score,
     # so it can only be overwritten by something that's actually better.
-    best_model_zip = os.path.join(BEST_MODEL_DIR, "best_model.zip")
-    best_vecnorm_path = os.path.join(BEST_MODEL_DIR, "best_vec_normalize.pkl")
+    best_model_zip = os.path.join(EVAL_BEST_DIR, "best_model.zip")
+    best_vecnorm_path = os.path.join(EVAL_BEST_DIR, "best_vec_normalize.pkl")
     if os.path.exists(best_model_zip) and os.path.exists(best_vecnorm_path):
         prior_best_env = make_vec_env(SwingEnv, n_envs=1)
         prior_best_env = VecNormalize.load(best_vecnorm_path, prior_best_env)
@@ -699,7 +706,7 @@ def main():
             n_eval_episodes=N_EVAL_EPISODES_FOR_BEST, deterministic=True
         )
         eval_callback.best_mean_reward = prior_best_reward
-        print(f"Seeded best-so-far tracking from existing best_model.zip: "
+        print(f"Seeded best-so-far tracking from existing {best_model_zip}: "
               f"{prior_best_reward:.2f} (can only be overwritten by something better)")
 
     log_std_clip_callback = LogStdClipCallback(LOG_STD_MIN_STD, LOG_STD_MAX_STD)

@@ -1,3 +1,8 @@
+> **speedcap90 (merged 2026-12):** this README is the long history and is partly out of date. Current
+> state -- 90 deg/s joint speed limit, 8 observations, as-built masses, 2x air drag, the Pi's
+> boot -> pump -> policy hybrid, full-chain evaluation and selection -- is summarised at the top of
+> `BRANCH_NOTES.md`, with the reasoning in its dated sections.
+
 # Swing Robot RL Project — Notes
 
 **This is a living document.** Update it as the project moves into new phases (disturbance training, increased sim realism, sim-to-real prep) rather than letting knowledge live only in chat history. When something here goes stale, fix it in place rather than leaving both the old and new version described.

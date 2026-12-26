@@ -645,12 +645,16 @@ def main():
 # reached 55 deg in every chain run). Metric: evaluate.py's chainv_ramp_s -- mean time to 55 deg over 8
 # fixed varied runs (random physics incl. 1x-3x air, sensor noise), a run that never gets there counted
 # as 300 s. LOWER is better. Rows logged before these columns existed are skipped.
-# Set CHAIN_GATING = False to go back to the policy-alone main() above.
+# Set CHAIN_GATING = False to go back to the policy-alone main() above (and set train.py's
+# SELECT_BEST_BY_CHAIN = False too, or best_model/ will never change).
+# Each round: train.py -> promote_by_chain.py (best_model/ = whichever of this round's candidate and the
+# current best has the better chain ramp score, on its own 16 seeds) -> evaluate.py (gating seeds).
 CHAIN_GATING = True
-CHAIN_TARGET_RAMP_S = 180.0      # first R3 best scored 204 s; 180 = a real improvement, not noise
+CHAIN_TARGET_RAMP_S = 140.0      # speedcap90 review re-baseline (fixed chain test, new seeds 3001-3008): 18435504 = 155 s. Previous: 180 s against the old, biased test
 CHAIN_CLIFF_JUMP_S = 60.0        # one round's ramp score worse than the previous by this much -> stop
 CHAIN_DECLINE_MIN_RISE_S = 20.0  # worse every round for DECLINE_WINDOW rounds by this much in total -> stop
 CHAIN_STALL_RANGE_S = 5.0        # best and worst of the last STALL_ROUNDS within this -> stop
+CHAIN_GATING_START_TIMESTAMP = "2026-12-26T19:41:02"  # speedcap90 review: rows before this used the old (biased) chain test
 
 
 def read_chain_log():
@@ -663,7 +667,8 @@ def read_chain_log():
         return []
     out = []
     for r in rows:
-        if r.get("model_path") != BEST_MODEL_TAG or not r.get("chainv_ramp_s"):
+        if r.get("model_path") != BEST_MODEL_TAG or not r.get("chainv_ramp_s") \
+                or r.get("timestamp", "") < CHAIN_GATING_START_TIMESTAMP:
             continue
         out.append((float(r["chainv_ramp_s"]), int(r["chainv_n_reached_55"]),
                     float(r["chainv_peak_last60_deg"]), int(r["chainv_faults"]),
@@ -679,7 +684,8 @@ def chain_stop_reason(rows):
     cur = rows[-1]
     if cur[3] > 0:
         return (f"{cur[3]} safety stop(s) in the varied chain runs (e.g. pump timeout or swing over "
-                f"the angle limit) -- on the robot that's a halt, so look before running more.")
+                f"the angle limit) -- on the robot run_swing.py would abandon that cycle, return to the "
+                f"zero pose and retry, so look before running more.")
     if len(rows) >= 2 and cur[0] - rows[-2][0] >= CHAIN_CLIFF_JUMP_S:
         return (f"Ramp score jumped from {rows[-2][0]:.0f} s to {cur[0]:.0f} s in one round -- a sudden "
                 f"collapse in how fast the full chain gets swinging.")
@@ -709,6 +715,7 @@ def main_chain():
     for round_num in range(1, MAX_ROUNDS + 1):
         print(f"\n########## ROUND {round_num}/{MAX_ROUNDS} (gating on the full Pi chain) ##########")
         run([sys.executable, "train.py"])
+        run([sys.executable, "promote_by_chain.py"])
         run([sys.executable, "evaluate.py"])
         rows = read_chain_log()
         if len(rows) <= n_before:
