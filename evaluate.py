@@ -381,9 +381,71 @@ EXPECTED_HEADER = [
     # there (blank if none); n_reached_60 = how many of the episodes did.
     "det_time_to_30deg_s", "det_time_to_60deg_s", "det_n_reached_60",
     "sto_time_to_30deg_s", "sto_time_to_60deg_s", "sto_n_reached_60",
+    # speedcap90 hybrid: the FULL Pi control chain (pi/swing_core.SwingController: boot wiggle ->
+    # phase pump -> this policy), from dead rest, nominal model, CHAIN_RUNS runs of CHAIN_SECONDS.
+    # Means over runs that got there (blank if none); faults = SafetyStops (e.g. pump timeout).
+    "chain_handover_s", "chain_time_to_30deg_s", "chain_time_to_55deg_s", "chain_n_reached_55",
+    "chain_peak_last60_deg", "chain_faults",
 ]
 VIEWER_SWING_DEG = 30.0       # "clearly swinging" to a viewer
 VIEWER_REAL_SWING_DEG = 60.0  # "really swinging" 
+CHAIN_RUNS = 4
+CHAIN_SECONDS = 300.0
+CHAIN_REAL_SWING_DEG = 55.0
+
+
+def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS):
+    """What a viewer sees: the real Pi controller code driving the sim from dead rest.
+    Returns dict(handover, t30, t55, n55, peak_last60, faults) -- times are means over runs."""
+    import sys as _sys
+    import mujoco
+    _pi = os.path.join(os.path.dirname(os.path.abspath(__file__)), "pi")
+    if _pi not in _sys.path:
+        _sys.path.insert(0, _pi)
+    import config as PC
+    import swing_core as PS
+    vn = VecNormalize.load(vecnorm_path, DummyVecEnv([lambda: SwingEnv()]))
+    vn.training = False
+
+    class _Pol:
+        def act(self, obs):
+            o = vn.normalize_obs(np.asarray(obs, dtype=np.float32)[None])
+            return model.predict(o, deterministic=True)[0][0]
+
+    lr, kr = PC.LEAN_RANGE_DEG, PC.KNEE_RANGE_DEG
+    stats = dict(handover=[], t30=[], t55=[], peak_last60=[], faults=0)
+    for seed in range(1, runs + 1):
+        env = SwingEnv(episode_seconds=seconds + 10)
+        obs, _ = env.reset(seed=seed)
+        env.data.qvel[env.swing_dof] = 0.0
+        mujoco.mj_forward(env.model, env.data)
+        obs = env._get_obs()
+        dt = env.frame_skip * env.model.opt.timestep
+        ctl = PS.SwingController(_Pol(), PS.SwingEstimator(), dt, seed=seed)
+        tr, th = [], None
+        try:
+            for k in range(int(seconds / dt)):
+                out = ctl.step(obs[1] + np.deg2rad(0.05), np.degrees(obs[2]), np.degrees(obs[4]), np.degrees(obs[4]))
+                if th is None and out["mode"] == "POLICY":
+                    th = k * dt
+                knee = 0.5 * (out["knee_a"] + out["knee_b"])
+                a = np.array([2 * (out["lean"] - lr[0]) / (lr[1] - lr[0]) - 1,
+                              2 * (knee - kr[0]) / (kr[1] - kr[0]) - 1], dtype=np.float32)
+                obs, _, term, trunc, info = env.step(a)
+                tr.append(abs(info["swing_angle_deg"]))
+                if term or trunc:
+                    break
+        except PS.SwingController.SafetyStop:
+            stats["faults"] += 1
+        tr = np.array(tr) if tr else np.zeros(1)
+        first = lambda thr: next((i * dt for i, x in enumerate(tr) if x >= thr), None)
+        for key, v in (("handover", th), ("t30", first(VIEWER_SWING_DEG)), ("t55", first(CHAIN_REAL_SWING_DEG))):
+            if v is not None:
+                stats[key].append(v)
+        stats["peak_last60"].append(float(tr[-int(60 / dt):].max()))
+    mean = lambda xs: sum(xs) / len(xs) if xs else None
+    return dict(handover=mean(stats["handover"]), t30=mean(stats["t30"]), t55=mean(stats["t55"]),
+                n55=len(stats["t55"]), peak_last60=mean(stats["peak_last60"]), faults=stats["faults"])
 
 
 def evaluate_and_log(model_path, vecnorm_path):
@@ -507,6 +569,13 @@ def evaluate_and_log(model_path, vecnorm_path):
     # write, archive the old log (nothing is discarded) and start a fresh one
     # with a correct header, instead of silently corrupting column meaning
     # again the next time a column gets added.
+    chain = run_chain(model, vecnorm_path)
+    fmt_c = lambda v: f"{v:.0f} s" if v is not None else "never"
+    print(f"\nfull Pi chain (boot -> pump -> policy, {CHAIN_RUNS} runs from rest): handover {fmt_c(chain['handover'])}, "
+          f"clearly swinging ({VIEWER_SWING_DEG:.0f} deg) {fmt_c(chain['t30'])}, really swinging "
+          f"({CHAIN_REAL_SWING_DEG:.0f} deg) {fmt_c(chain['t55'])} ({chain['n55']}/{CHAIN_RUNS} runs), "
+          f"peak in last 60 s {chain['peak_last60']:.1f} deg, faults {chain['faults']}")
+
     log_exists = os.path.exists(LOG_PATH)
     if log_exists:
         with open(LOG_PATH, newline="") as f:
@@ -543,6 +612,8 @@ def evaluate_and_log(model_path, vecnorm_path):
                 f"{speed_by_side[side]['t30']:.2f}" if speed_by_side[side]['t30'] is not None else "",
                 f"{speed_by_side[side]['t60']:.2f}" if speed_by_side[side]['t60'] is not None else "",
                 str(speed_by_side[side]['n60']))),
+            *(f"{chain[k]:.2f}" if chain[k] is not None else "" for k in ("handover", "t30", "t55")),
+            str(chain["n55"]), f"{chain['peak_last60']:.2f}", str(chain["faults"]),
         ])
     print(f"\nlogged this run to {LOG_PATH} under model_path={model_path}")
 

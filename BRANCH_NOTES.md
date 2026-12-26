@@ -262,6 +262,20 @@ sim_test now prints time to 30 deg. render_hybrid.py renders the chain to video 
 pump from 10.7 s, policy from 89.6 s, 30 deg at 92 s, peak 59). pi/policy.npz in the branch is
 STILL main's -- export (pi/export_policy.py) before any robot run.
 
+## Pump vs rope length (2026-12-26)
+Pump settings unchanged, 2x air, dead rest: 30 deg at 42 s (1.75 m rope), 56 s (2.0 m), 77 s (2.25 m),
+104 s (2.5 m). Matching PUMP_PERIOD_S to the real period (2.66/2.84/3.01/3.16 s) changes it by <=3 s,
+so PUMP_PERIOD_S stays 2.9 (user's call; real period at 2.25 m is 3.01 s). Shorter rods are a real
+ramp-up lever (smaller arc in metres for the same angle; the policy would need retraining).
+2.75 m not valid in the sim: the legs reach the floor.
+
+## Full-chain columns in evaluate.py (2026-12-26)
+evaluate.py now also runs the real Pi controller (pi/swing_core: boot -> pump -> policy) from dead rest,
+4 runs x 300 s, nominal model: chain_handover_s, chain_time_to_30deg_s, chain_time_to_55deg_s,
+chain_n_reached_55, chain_peak_last60_deg, chain_faults. Adds ~20-40 s per evaluation.
+Old rows migrated with blank chain columns (backup: evaluate_log.csv.bak-before-chain-columns).
+First handover-trained best: handover 75 s, 30 deg 76 s, 55 deg 146 s (4/4), last-60 s peak 61 deg.
+
 ## Parked (not built)
 - Push detection: if the swing gains height faster than the robot's own pumping could explain
   (e.g. a visitor pushes it), stop or go limp. The policy has no memory, so a push would put it
