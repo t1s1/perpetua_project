@@ -654,7 +654,7 @@ CHAIN_TARGET_RAMP_S = 140.0      # speedcap90 review re-baseline (fixed chain te
 CHAIN_CLIFF_JUMP_S = 60.0        # one round's ramp score worse than the previous by this much -> stop
 CHAIN_DECLINE_MIN_RISE_S = 20.0  # worse every round for DECLINE_WINDOW rounds by this much in total -> stop
 CHAIN_STALL_RANGE_S = 5.0        # best and worst of the last STALL_ROUNDS within this -> stop
-CHAIN_GATING_START_TIMESTAMP = "2026-12-26T19:41:02"  # UTC, as evaluate_log.csv timestamps. speedcap90 review: rows before this used the old (biased) chain test
+CHAIN_GATING_START_TIMESTAMP = "2026-12-26T23:12:43"  # UTC. chaintrain: restarted here so the stall/slide checks judge this branch's rounds only (was "2026-12-26T19:41:02")
 
 
 def read_chain_log():

@@ -69,6 +69,7 @@ import csv
 import math
 import os
 import shutil
+import time
 
 import torch
 from stable_baselines3 import PPO
@@ -670,9 +671,17 @@ def main():
     # observations for a long stretch). Every checkpoint saved from now on
     # gets its own matching swing_ppo_vecnormalize_<step>_steps.pkl, so a
     # rollback like this doesn't require guessing again.
+    # chaintrain: one sub-folder per round, so a round that resumes from best_model (whose step count
+    # is lower) can't overwrite an earlier round's same-named checkpoints. promote_by_chain.py reads
+    # LATEST_ROUND.txt to find this round's checkpoints.
+    round_dir = os.path.join(CHECKPOINT_DIR, "round_" + time.strftime("%Y%m%dT%H%M%S", time.gmtime()))
+    os.makedirs(round_dir, exist_ok=True)
+    with open(os.path.join(CHECKPOINT_DIR, "LATEST_ROUND.txt"), "w") as fh:
+        fh.write(round_dir + "\n")
+    print(f"Checkpoints this round go to {round_dir}/")
     checkpoint_callback = CheckpointCallback(
         save_freq=max(50_000 // N_ENVS, 1),
-        save_path=CHECKPOINT_DIR,
+        save_path=round_dir,
         name_prefix="swing_ppo",
         save_vecnormalize=True,
     )
