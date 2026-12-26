@@ -219,6 +219,16 @@ to 4 deg, 0 failed starts; 30 deg at 146 s (best yet), steady swing at 192 s. Le
 105 -> 109 deg/s (tighten the speed penalty if it passes ~115-120). Ramp-up improving slowly, so
 TRAIN_EPISODE_SECONDS 240 -> 180 to push quick starts harder. Evaluation stays 360 s (log comparable).
 
+## 180 s episodes reverted; swing-energy shaping added (2026-12-26)
+R19-R21 at 180 s: height held (47-55 deg) but 30 deg came at 177-185 s (vs 146 s at R18) and spreads
+widened to 43-52 deg. TRAIN_EPISODE_SECONDS back to 240. Diagnosis for slow ramp-up: GAMMA 0.997
+weighs only ~7 s ahead, and at small swings a pump adds almost no height reward, so early pumps
+earn little within that window. Added potential-based shaping (swing_env.py): reward +=
+ENERGY_SHAPING_WEIGHT (100) * (SHAPING_GAMMA (0.997, = train.py GAMMA) * phi' - phi), phi =
+L(1-cos th) + (L om)^2/2g in metres, ground truth; info["energy_shaping"]. Re-zeroed after the
+reset seed kick. Reward-only: resume from the current best. Watch: time to 30 deg falling; settled
+height not dropping (the (1-gamma)phi drain costs ~0.24/step at 50 deg).
+
 ## Parked (not built)
 - Push detection: if the swing gains height faster than the robot's own pumping could explain
   (e.g. a visitor pushes it), stop or go limp. The policy has no memory, so a push would put it

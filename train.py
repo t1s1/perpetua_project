@@ -219,7 +219,7 @@ LOG_STD_MAX_STD = 0.6  # Upper bound -- stays under the point where a large
 # swing_env's 360 s default, so a slow ramp-up leaves less episode to earn
 # reward in and quick starts pay more. Evaluation (evaluate.py, EvalCallback)
 # keeps 360 s so the full ramp is still measured.
-TRAIN_EPISODE_SECONDS = 180.0  # speedcap90 2026-12-25: 240 -> 180 after R18 (BRANCH_NOTES); was 360 (swing_env default) before R10
+TRAIN_EPISODE_SECONDS = 240.0  # speedcap90 2026-12-26: back to 240 after 180 did not help (R19-R21, BRANCH_NOTES); 360 before R10
 ENT_COEF = 0.005  # LOWERED AGAIN, 0.015 -> 0.005, alongside adding the
                 # LogStdClipCallback hard cap above -- see README 5.5a-xxii
                 # for the full evidence. In short: two INDEPENDENT starting

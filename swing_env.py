@@ -1534,6 +1534,21 @@ MAX_JOINT_SPEED_DEG_S = 90
 # a good episode's return, not the five-figure range that broke the value
 # function in 5.5a-iii. Reasoned starting values, not tuned.
 JOINT_SPEED_LIMIT_DEG_S = 90.0
+
+# Swing-energy shaping (speedcap90 2026-12-26, BRANCH_NOTES). With GAMMA 0.997
+# the policy only weighs ~7 s ahead, while ramp-up takes minutes, and at small
+# swings each pump adds almost no height reward -- so good early pumps go
+# unrewarded. Potential-based shaping gives every step credit for the swing
+# energy it added: reward += W * (SHAPING_GAMMA * phi(s') - phi(s)), with
+# phi = the height the swing would reach with its current energy,
+# L*(1-cos(angle)) + (L*omega)^2 / (2g), in metres (ground-truth state, not the
+# noisy observation). Potential-based, so in principle it does not change what
+# the best policy is, only how quickly credit arrives. SHAPING_GAMMA must equal
+# train.py's GAMMA. W = 100: ~1 reward per pump cycle at 10-20 deg (vs ~5 of
+# height reward per cycle at 10 deg); the (1-gamma)*phi drain at 50 deg is
+# ~0.24/step against ~0.8 height reward.
+ENERGY_SHAPING_WEIGHT = 100.0
+SHAPING_GAMMA = 0.997
 JOINT_SPEED_PENALTY_WEIGHT = 1.0
 JOINT_SPEED_PENALTY_STEP_CAP = 5.0
 
@@ -1660,6 +1675,11 @@ class SwingEnv(gym.Env):
              self.lean_ctrl_range[1], self.knee_ctrl_range[1]], dtype=np.float32
         )
         self.observation_space = spaces.Box(low=obs_low, high=obs_high, dtype=np.float32)
+
+    def _swing_potential(self):
+        th = float(self.data.qpos[self.swing_qpos]); om = float(self.data.qvel[self.swing_dof])
+        L = self.arm_length
+        return L * (1.0 - np.cos(th)) + (L * om) ** 2 / (2 * 9.81)
 
     def _get_obs(self):
         return np.array(
@@ -1793,6 +1813,7 @@ class SwingEnv(gym.Env):
         # Slew-limited commanded targets start at the joints' reset pose.
         self.lean_cmd = float(self.data.qpos[self.lean_qpos])
         self.knee_cmd = float(self.data.qpos[self.knee_qpos])
+        self.prev_potential = self._swing_potential()
         self.prev_cmd_norm = np.array([
             2.0 * (self.lean_cmd - self.lean_ctrl_range[0]) / (self.lean_ctrl_range[1] - self.lean_ctrl_range[0]) - 1.0,
             2.0 * (self.knee_cmd - self.knee_ctrl_range[0]) / (self.knee_ctrl_range[1] - self.knee_ctrl_range[0]) - 1.0,
@@ -1850,6 +1871,7 @@ class SwingEnv(gym.Env):
         seed_kick = self.np_random.uniform(-0.08, 0.08)
         self.data.qvel[self.swing_dof] = seed_kick
         mujoco.mj_forward(self.model, self.data)
+        self.prev_potential = self._swing_potential()  # after the seed kick, so it isn't credited
         return self._apply_observation_noise(self._get_obs()), {}
 
     def step(self, action):
@@ -1990,6 +2012,10 @@ class SwingEnv(gym.Env):
             float(height) - action_rate_penalty - overshoot_penalty
             - peak_penalty - wall_touch_penalty - joint_speed_penalty
         )
+        potential = self._swing_potential()
+        energy_shaping = ENERGY_SHAPING_WEIGHT * (SHAPING_GAMMA * potential - self.prev_potential)
+        self.prev_potential = potential
+        reward += energy_shaping
         self.prev_action = action
 
         self.step_count += 1
@@ -2033,6 +2059,7 @@ class SwingEnv(gym.Env):
             "overshoot_penalty": overshoot_penalty,
             "wall_touch_penalty": wall_touch_penalty,
             "joint_speed_penalty": joint_speed_penalty,
+            "energy_shaping": energy_shaping,
             "lean_speed_deg_s": lean_speed_deg,
             "knee_speed_deg_s": knee_speed_deg,
             "disturbed": disturbed,
