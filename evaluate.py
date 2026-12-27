@@ -420,6 +420,8 @@ def run_chain(model, vecnorm_path, runs=CHAIN_RUNS, seconds=CHAIN_SECONDS, varie
     import swing_core as PS
     import swing_env as _se
     assert PC.MAX_JOINT_SPEED_DEG_S == _se.MAX_JOINT_SPEED_DEG_S, "pi/config and swing_env joint speed limits differ"
+    assert (PC.LEAN_CMD_MIN_DEG, PC.LEAN_CMD_MAX_DEG) == (_se.LEAN_TARGET_MIN_DEG, _se.LEAN_TARGET_MAX_DEG), \
+        "pi/config lean limits differ from swing_env's (the policy trains on swing_env's)"
     _kick = _se.DISTURBANCE_PROB_PER_STEP
     _se.DISTURBANCE_PROB_PER_STEP = 0.0
     try:

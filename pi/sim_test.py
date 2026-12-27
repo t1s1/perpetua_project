@@ -26,6 +26,8 @@ import swing_env
 swing_env.DISTURBANCE_PROB_PER_STEP = 0.0   # real hardware has no random kicks; test from dead rest
 from swing_env import SwingEnv
 assert C.MAX_JOINT_SPEED_DEG_S == swing_env.MAX_JOINT_SPEED_DEG_S, "pi/config and swing_env joint speed limits differ"
+assert (C.LEAN_CMD_MIN_DEG, C.LEAN_CMD_MAX_DEG) == (swing_env.LEAN_TARGET_MIN_DEG, swing_env.LEAN_TARGET_MAX_DEG), \
+    "pi/config lean limits differ from swing_env's (the policy trains on swing_env's)"
 
 secs = float(sys.argv[1]) if len(sys.argv) > 1 else 200.0
 C.HOLD_SECONDS = float(os.environ.get('HOLD_S', '60'))

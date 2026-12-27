@@ -1516,6 +1516,14 @@ def _build_randomized_xml(base_xml, params):
 # the PD catches up under load; the real servo limits motor speed directly.
 MAX_JOINT_SPEED_DEG_S = 90
 
+# chaintrain step 2: the robot's software lean limits (pi/config.py LEAN_CMD_MIN_DEG / LEAN_CMD_MAX_DEG,
+# applied in pi/swing_core.SwingController before its ramp). Applied here the same way -- to the target,
+# before the slew limit -- so the policy trains on the lean range the robot really has. The action
+# mapping stays -5..80 (the xml ctrlrange) so existing policies' outputs keep their meaning; anything
+# above 75 now just clips. Must equal pi/config (asserted in pi/sim_test.py and evaluate.run_chain).
+LEAN_TARGET_MIN_DEG = -5.0
+LEAN_TARGET_MAX_DEG = 75.0
+
 # Penalty on ACTUAL lean/knee joint speed above JOINT_SPEED_LIMIT_DEG_S
 # (speedcap90 branch, BRANCH_NOTES.md). The command cap above turned out not
 # to limit the real joint: the swing's own motion throws the 3 kg torso
@@ -1881,7 +1889,8 @@ class SwingEnv(gym.Env):
             amp = np.radians(self.np_random.uniform(*self._handover_start_deg))
             self.data.qpos[self.swing_qpos] = amp if self.np_random.uniform() < 0.5 else -amp
             self.data.qvel[self.swing_dof] = 0.0
-            self.lean_cmd = float(self.np_random.uniform(*self.lean_ctrl_range))
+            self.lean_cmd = float(np.clip(self.np_random.uniform(*self.lean_ctrl_range),
+                                          np.radians(LEAN_TARGET_MIN_DEG), np.radians(LEAN_TARGET_MAX_DEG)))
             self.knee_cmd = float(self.np_random.uniform(*self.knee_ctrl_range))
             self.data.qpos[self.lean_qpos] = self.lean_cmd
             self.data.qpos[self.knee_qpos] = self.knee_cmd
@@ -1901,6 +1910,7 @@ class SwingEnv(gym.Env):
         # rescaled to the actuators' real position units.
         action = np.clip(action, -1.0, 1.0).astype(np.float32)
         lean_target = self._scale_to_ctrl(action[0], self.lean_ctrl_range)
+        lean_target = float(np.clip(lean_target, np.radians(LEAN_TARGET_MIN_DEG), np.radians(LEAN_TARGET_MAX_DEG)))
         knee_target = self._scale_to_ctrl(action[1], self.knee_ctrl_range)
         if MAX_JOINT_SPEED_DEG_S > 0:
             max_step = np.radians(MAX_JOINT_SPEED_DEG_S) * self.model.opt.timestep * self.frame_skip

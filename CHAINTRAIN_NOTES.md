@@ -23,3 +23,17 @@ Success = lower varied chain ramp score and faster time to 55 deg at 2x air (sta
   up to 4 cores. Tested in the cloud: keep and promote paths, ~3 min for 5 checkpoints on 2 cores.
 - auto_train.py CHAIN_GATING_START_TIMESTAMP reset to 2026-12-26T23:12:43 UTC: the stall check would otherwise
   count speedcap90's last 5 flat rounds and stop this branch after one round.
+
+## Step 1 result (2026-12-27, 3 rounds)
+Works, finds nothing: 63 checkpoints screened, top 3 each round confirmed at 164-165 s vs best_model
+163 s on 16 runs -- never 5 s better, so best_model/ (the speedcap90 merge's best) kept. Screening
+scores bunched at 176-177 s: the lineage is flat, every checkpoint about as good as every other.
+evaluate (gating seeds): best_model 156 s, 7/8, 55 deg at 130 s nominal, no faults. Round-end policy
+157-164 s. In the varied runs the ~3x-air ones never reach 55 and count 300 s each, which sets a floor.
+Conclusion: selection can't help a flat lineage; the training itself has to change (steps 2-4).
+
+## Step 2 (2026-12-27): train with the robot's lean limits
+swing_env clips the lean target to LEAN_TARGET_MIN_DEG..LEAN_TARGET_MAX_DEG (-5..75) before the slew
+limit, as SwingController does; handover-start poses clipped the same way. Action mapping unchanged
+(-5..80), so the current policy carries over. sim_test.py and evaluate.run_chain assert the limits
+equal pi/config's. check_env passes; full-throttle lean command tops out at 75.0.
