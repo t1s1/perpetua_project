@@ -1566,7 +1566,7 @@ class SwingEnv(gym.Env):
 
     def __init__(self, xml_path="swing_robot.xml", episode_seconds=360.0, frame_skip=4,
                  domain_randomization=False, observation_noise=False,
-                 handover_start_prob=0.0, handover_start_deg=(25.0, 40.0)):
+                 handover_start_prob=0.0, handover_start_deg=(25.0, 40.0), handover_library=None):
         super().__init__()
         # speedcap90 hybrid (2026-12-26): with this probability an episode starts mid-swing, held at a
         # random extreme in handover_start_deg (either side, at rest) with a random lean/knee pose and
@@ -1574,6 +1574,13 @@ class SwingEnv(gym.Env):
         # off (evaluate.py etc. unchanged); train.py turns it on for rollouts only.
         self._handover_start_prob = handover_start_prob
         self._handover_start_deg = handover_start_deg
+        # chaintrain step 3: if a handover library (make_handover_library.py) is given, those starts
+        # come from REAL pump handovers (full joint state + ramped commands) instead of the synthetic
+        # at-rest pose above. Physics are still this episode's own randomized draw.
+        self._handover_lib = None
+        if handover_library is not None:
+            lib = np.load(handover_library)
+            self._handover_lib = (lib["qpos"], lib["qvel"], lib["cmd"])
         # OFF by default, deliberately -- an instance-level opt-in, not tied
         # to the DOMAIN_RANDOMIZATION_ENABLED module constant above. Every
         # existing SwingEnv() call site across this project (evaluate.py,
@@ -1885,7 +1892,22 @@ class SwingEnv(gym.Env):
         # not memorize one fixed response.
         seed_kick = self.np_random.uniform(-0.08, 0.08)
         self.data.qvel[self.swing_dof] = seed_kick
-        if self._handover_start_prob > 0 and self.np_random.uniform() < self._handover_start_prob:
+        if self._handover_start_prob > 0 and self._handover_lib is not None \
+                and self.np_random.uniform() < self._handover_start_prob:
+            lq, lv, lc = self._handover_lib
+            i = int(self.np_random.integers(len(lq)))
+            assert lq.shape[1] == self.model.nq and lv.shape[1] == self.model.nv, \
+                "handover_library.npz was built for a different model -- rebuild it (make_handover_library.py)"
+            self.data.qpos[:] = lq[i]
+            self.data.qvel[:] = lv[i]
+            self.lean_cmd, self.knee_cmd = float(lc[i][0]), float(lc[i][1])
+            self.data.ctrl[self.lean_act] = self.lean_cmd
+            self.data.ctrl[self.knee_act] = self.knee_cmd
+            self.prev_cmd_norm = np.array([
+                2.0 * (self.lean_cmd - self.lean_ctrl_range[0]) / (self.lean_ctrl_range[1] - self.lean_ctrl_range[0]) - 1.0,
+                2.0 * (self.knee_cmd - self.knee_ctrl_range[0]) / (self.knee_ctrl_range[1] - self.knee_ctrl_range[0]) - 1.0,
+            ])
+        elif self._handover_start_prob > 0 and self.np_random.uniform() < self._handover_start_prob:
             amp = np.radians(self.np_random.uniform(*self._handover_start_deg))
             self.data.qpos[self.swing_qpos] = amp if self.np_random.uniform() < 0.5 else -amp
             self.data.qvel[self.swing_dof] = 0.0

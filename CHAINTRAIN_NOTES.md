@@ -37,3 +37,19 @@ swing_env clips the lean target to LEAN_TARGET_MIN_DEG..LEAN_TARGET_MAX_DEG (-5.
 limit, as SwingController does; handover-start poses clipped the same way. Action mapping unchanged
 (-5..80), so the current policy carries over. sim_test.py and evaluate.run_chain assert the limits
 equal pi/config's. check_env passes; full-throttle lean command tops out at 75.0.
+
+## Step 2 result (2026-12-27, 2 rounds)
+Stopped by the stall check: best_model's ramp score was 155.9 s for 5 rows (3 from step 1, 2 from step 2),
+because nothing was promoted. Rows: [('00:37', 'best_model/b', '155.9'), ('00:38', 'swing_policy', '172.8'), ('00:55', 'best_model/b', '155.9'), ('00:57', 'swing_policy', '162.6')]. Round-end policies 173 s and 163 s, no better than
+best_model; no checkpoint beat it by 5 s. No visible gain from the 75 deg clip, as expected (the robot's
+controller already clipped there). Kept: it removes a train/deploy mismatch at no cost.
+
+## Step 3 (2026-12-27): training starts from real pump handovers
+make_handover_library.py runs boot + pump (pi/swing_core) from dead rest under randomized physics and
+gyro error (as evaluate's varied runs), stopping at the handover; saves joint state + ramped commands to
+handover_library.npz (400/400 reached it; handover at 56-107 s, median 80; swing 28-31 deg). SwingEnv
+(handover_library=...) starts the handover share of episodes (train.py HANDOVER_START_PROB 0.5) from a
+random entry; physics stay the episode's own random draw. train.py uses it whenever the file exists.
+Check: best_model from 6 library starts (nominal physics) reaches 55 deg 49-52 s later (chain: 130-77=53).
+Rebuild the library if the pump settings, body, lean or speed limits change.
+CHAIN_GATING_START_TIMESTAMP reset to 2026-12-27T01:02:12 UTC for this step.
