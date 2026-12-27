@@ -111,8 +111,14 @@ class SwingController:
         self.hold_s = 0.0
         self._since_flip = 0.0
         self._win = []            # recent |swing| samples for the windowed peak
+        self._swin = []           # chaintrain: the same samples, signed (amplitude and centre)
+        self._centre = 0.0
         self.finished = False     # True once HOLD_SECONDS have been spent at target
         self.cmd = None           # speedcap90: ramped (lean, knee) command in deg, as in swing_env's slew limiter
+        self.start_t = 0.0        # chaintrain: when the current BOOT/PUMP start-up began (0, or the last fallback)
+        self.policy_t = 0.0       # chaintrain: when the policy last took over
+        self.fallbacks = 0
+        self.pump_t = 0.0         # chaintrain: when the pump last took over
 
     def step(self, gyro_rate_rad_s, lean_deg, knee_a_deg, knee_b_deg):
         swing, swing_vel = self.est.update(C.GYRO_SIGN * gyro_rate_rad_s, self.dt)
@@ -128,24 +134,49 @@ class SwingController:
         self.vel = C.JOINT_VEL_EMA * raw_vel + (1 - C.JOINT_VEL_EMA) * self.vel
         self.t += self.dt
         self.peak_deg = max(self.peak_deg, abs(np.rad2deg(swing)))
-        pump_on = getattr(C, "PUMP_ENABLE", False)
-        if self.mode == "BOOT" and pump_on and self.peak_deg >= C.PUMP_START_DEG:
-            self.mode = "PUMP"
-        elif self.mode == "BOOT" and not pump_on and self.peak_deg >= C.BOOT_HANDOVER_DEG:
-            self.mode = "POLICY"
-        if self.mode == "PUMP" and self.peak_deg >= C.PUMP_HANDOVER_DEG:
-            self.mode = "POLICY"
-        if self.mode == "PUMP" and self.t > C.PUMP_TIMEOUT_S:
-            raise self.SafetyStop(f"pump did not reach {C.PUMP_HANDOVER_DEG} deg in {C.PUMP_TIMEOUT_S:.0f} s "
-                                  f"(peak {self.peak_deg:.1f})")
-        if self.mode == "BOOT" and self.t > C.BOOT_TIMEOUT_S:
-            boot_end = C.PUMP_START_DEG if pump_on else C.BOOT_HANDOVER_DEG
-            raise self.SafetyStop(f"bootstrap did not reach {boot_end} deg in {C.BOOT_TIMEOUT_S:.0f} s "
-                                  f"(peak {self.peak_deg:.1f}); check GYRO_SIGN and that the lean joint moves freely")
+        # chaintrain: mode switches go by the RECENT peak (largest |angle| over HOLD_WINDOW_S, about 1.7
+        # swing periods), so the controller can also go back: if the swing dies down under the policy
+        # (someone holds it, a bad stretch), it returns to the pump -- or to the boot wiggle if the swing
+        # has all but stopped -- and hands over again once the recent peak is back at PUMP_HANDOVER_DEG.
         self._win.append(abs(np.rad2deg(swing)))
+        self._swin.append(float(np.rad2deg(swing)))
         if len(self._win) > int(C.HOLD_WINDOW_S / self.dt):
             self._win.pop(0)
-        if max(self._win) >= C.HOLD_MIN_DEG:
+            self._swin.pop(0)
+        recent = max(self._win)
+        # swing amplitude and centre over the same window, from the SIGNED angle: half the peak-to-peak
+        # range is immune to the slow drift of the integrated gyro angle, which after a near-stop can
+        # leave a few degrees of offset that a max-|angle| reading mistakes for swinging.
+        amp = 0.5 * (max(self._swin) - min(self._swin))
+        self._centre = 0.5 * (max(self._swin) + min(self._swin))
+        pump_on = getattr(C, "PUMP_ENABLE", False)
+        # first start: the original rule (recent |peak|; the estimator has no drift yet). After a fallback:
+        # the drift-proof amplitude.
+        boot_done = recent >= C.PUMP_START_DEG if self.fallbacks == 0 else amp >= C.PUMP_START_DEG
+        if self.mode == "BOOT" and pump_on and boot_done:
+            self.mode, self.pump_t = "PUMP", self.t
+        elif self.mode == "BOOT" and not pump_on and recent >= C.BOOT_HANDOVER_DEG:
+            self.mode, self.policy_t = "POLICY", self.t
+        if self.mode == "PUMP" and recent >= C.PUMP_HANDOVER_DEG:
+            self.mode, self.policy_t = "POLICY", self.t
+        fb = getattr(C, "PUMP_FALLBACK_DEG", 0.0)
+        if self.mode == "POLICY" and fb > 0 and amp < fb \
+                and self.t - self.policy_t >= getattr(C, "FALLBACK_MIN_POLICY_S", 10.0):
+            self.mode = "PUMP" if pump_on and amp >= C.PUMP_START_DEG else "BOOT"
+            self.start_t, self.pump_t, self._since_flip = self.t, self.t, 0.0
+            self.fallbacks += 1
+        # the phase pump can't grow a swing that's all but stopped (no phase to read): back to the boot wiggle
+        if self.mode == "PUMP" and fb > 0 and amp < getattr(C, "PUMP_TO_BOOT_DEG", 0.0) \
+                and self.t - self.pump_t >= getattr(C, "FALLBACK_MIN_POLICY_S", 10.0):
+            self.mode, self._since_flip = "BOOT", 0.0
+        if self.mode == "PUMP" and self.t - self.start_t > C.PUMP_TIMEOUT_S:
+            raise self.SafetyStop(f"pump did not reach {C.PUMP_HANDOVER_DEG} deg in {C.PUMP_TIMEOUT_S:.0f} s "
+                                  f"(recent peak {recent:.1f}, fallbacks so far {self.fallbacks})")
+        if self.mode == "BOOT" and self.t - self.start_t > C.BOOT_TIMEOUT_S:
+            boot_end = C.PUMP_START_DEG if pump_on else C.BOOT_HANDOVER_DEG
+            raise self.SafetyStop(f"bootstrap did not reach {boot_end} deg in {C.BOOT_TIMEOUT_S:.0f} s "
+                                  f"(recent peak {recent:.1f}); check GYRO_SIGN and that the lean joint moves freely")
+        if recent >= C.HOLD_MIN_DEG:
             self.hold_s += self.dt
         if self.hold_s >= C.HOLD_SECONDS:
             self.finished = True
@@ -168,7 +199,8 @@ class SwingController:
                 self._since_flip = 0.0
             a = np.array([C.BOOT_AMP * self.boot_state, 0.0])
         elif self.mode == "PUMP":
-            ph = np.arctan2(-swing_vel / (2 * np.pi / C.PUMP_PERIOD_S), swing)
+            # phase about the swing's centre, not the estimator's zero (see amp above)
+            ph = np.arctan2(-swing_vel / (2 * np.pi / C.PUMP_PERIOD_S), swing - np.deg2rad(self._centre))
             a = np.array([C.PUMP_LEAN_AMP * np.sign(np.sin(ph + np.deg2rad(C.PUMP_LEAN_PHASE_DEG))),
                           C.PUMP_KNEE_AMP * np.sign(np.sin(ph + np.deg2rad(C.PUMP_KNEE_PHASE_DEG)))])
         else:
@@ -186,7 +218,8 @@ class SwingController:
         return dict(lean=lean_t,
                     knee_a=float(np.clip(knee_t + d[0], lo, hi)),
                     knee_b=float(np.clip(knee_t + d[1], lo, hi)),
-                    swing_deg=float(np.rad2deg(swing)), action=a, mode=self.mode, hold_s=self.hold_s)
+                    swing_deg=float(np.rad2deg(swing)), action=a, mode=self.mode, hold_s=self.hold_s,
+                    fallbacks=self.fallbacks)
 
 
 # ---------- what happens to the targets between the controller and the servos ----------

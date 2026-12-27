@@ -53,3 +53,23 @@ random entry; physics stay the episode's own random draw. train.py uses it whene
 Check: best_model from 6 library starts (nominal physics) reaches 55 deg 49-52 s later (chain: 130-77=53).
 Rebuild the library if the pump settings, body, lean or speed limits change.
 CHAIN_GATING_START_TIMESTAMP reset to 2026-12-27T01:02:12 UTC for this step.
+
+## Step 3 result, set 1 (2026-12-27)
+Promotion in round 2. New best vs previous: gating ramp 152.9 vs 155.9 s, promotion runs 157 vs 163 s
+(14/16 vs 13/16), 55 deg at 2x air 127 vs 130 s, last-minute peak 66.3 vs 63.7 deg, no faults.
+The round-end policies lost the ability to start alone (policy-alone 9/15 then 15/15 failed starts):
+fine with the pump, but the controller never went back to the pump once the policy had control.
+
+## Controller fallback to the pump (2026-12-27, pi/ only)
+swing_core: under the policy, if the swing amplitude (half the peak-to-peak range over HOLD_WINDOW_S)
+falls below PUMP_FALLBACK_DEG (15) after >= FALLBACK_MIN_POLICY_S (10 s) of policy control -> PUMP,
+or BOOT if under PUMP_START_DEG; under the pump, amplitude < PUMP_TO_BOOT_DEG (2) for 10 s -> BOOT.
+Hand-back as before (recent |peak| >= 30). Pump/boot timeouts count from the last fallback.
+Amplitude (not max |angle|) because after a near-stop the integrated gyro angle can sit a few deg
+off zero, which a max-|angle| reading took for swinging -- the first version got stuck in the pump.
+The pump phase is now taken about the swing's centre for the same reason. The first BOOT -> PUMP
+switch keeps the original |peak| rule (amplitude-based made the start 6 s slower).
+Tests (best_model of step 3): 10 s "grab" at 200 s (swing velocity bled off): without the fallback it
+never recovers (stays ~3 deg); with it, back to 55 deg 117-162 s after release, 4/4. From dead rest
+unchanged or slightly better: nominal 55 deg 124 s (was 125), varied ramp 149.5 s (was 152.4), no faults.
+run_swing.py mock run against the sim: completes (hold done at ~140 s).

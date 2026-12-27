@@ -91,5 +91,8 @@ PUMP_KNEE_PHASE_DEG = 247.5
 PUMP_LEAN_AMP = 1.0                # action units (1.0 = full travel)
 PUMP_KNEE_AMP = 1.0
 PUMP_PERIOD_S = 2.9                # swing period used for the phase estimate
-PUMP_TIMEOUT_S = 240.0             # not at PUMP_HANDOVER_DEG by now -> fault
+PUMP_FALLBACK_DEG = 15.0           # chaintrain: under the policy, swing amplitude (half peak-to-peak over HOLD_WINDOW_S) below this -> back to the pump (or boot wiggle if under PUMP_START_DEG). 0 = never go back
+FALLBACK_MIN_POLICY_S = 10.0       # ... but only after the policy (or the pump, below) has had control this long (no flapping)
+PUMP_TO_BOOT_DEG = 2.0             # under the pump, swing amplitude below this -> back to the boot wiggle (the pump can't read a phase that small)
+PUMP_TIMEOUT_S = 240.0             # not at PUMP_HANDOVER_DEG this long after the start (or after the last fallback) -> fault
 BOOT_TIMEOUT_S = 150.0            # not there by now -> fault. Most likely a wrong GYRO_SIGN or a stuck joint.
