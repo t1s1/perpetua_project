@@ -57,6 +57,7 @@ ARCHIVE_TARGETS = [
     "swing_policy.zip",
     "vec_normalize.pkl",
     "best_model",
+    "best_model_candidate",
     "checkpoints",
     "evaluate_log.csv",
     "checkpoint_scan.csv",
@@ -72,7 +73,7 @@ def summarize_checkpoints():
     directory doesn't exist or has nothing matching."""
     if not os.path.isdir("checkpoints"):
         return None
-    paths = glob.glob(os.path.join("checkpoints", "swing_ppo_*_steps.zip"))
+    paths = glob.glob(os.path.join("checkpoints", "**", "swing_ppo_*_steps.zip"), recursive=True)   # incl. round_*/
     steps = []
     for p in paths:
         m = STEP_RE.search(os.path.basename(p))

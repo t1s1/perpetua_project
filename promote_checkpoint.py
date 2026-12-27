@@ -38,7 +38,9 @@ Run locally:
     python promote_checkpoint.py checkpoints/swing_ppo_4863232_steps.zip
 """
 import os
+import re
 import shutil
+import subprocess
 import sys
 from datetime import datetime, timezone
 
@@ -60,16 +62,24 @@ def main():
     if not os.path.exists(checkpoint_path):
         print(f"!! {checkpoint_path} doesn't exist -- nothing to promote.")
         sys.exit(1)
-    if not os.path.exists(VECNORM_PATH):
-        print(f"!! {VECNORM_PATH} not found -- need it to pair with the promoted checkpoint.")
+    # 2026-12-27 cleanup: pair the checkpoint with ITS OWN VecNormalize snapshot (train.py saves one
+    # beside every checkpoint: swing_ppo_vecnormalize_<step>_steps.pkl), not whatever vec_normalize.pkl
+    # happens to hold now; fall back to that only for very old checkpoints that have none.
+    m = re.search(r"swing_ppo_(\d+)_steps\.zip$", checkpoint_path)
+    own_vn = os.path.join(os.path.dirname(checkpoint_path), f"swing_ppo_vecnormalize_{m.group(1)}_steps.pkl") if m else ""
+    vn_src = own_vn if own_vn and os.path.exists(own_vn) else VECNORM_PATH
+    if not os.path.exists(vn_src):
+        print(f"!! no VecNormalize file to pair with the checkpoint ({own_vn or VECNORM_PATH}).")
         sys.exit(1)
+    if vn_src == VECNORM_PATH:
+        print(f"(no per-checkpoint VecNormalize file found -- pairing with the current {VECNORM_PATH})")
 
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S")
 
     # 1. Back up current state.
     backup_dir = f"pre_promotion_backup_{stamp}"
     os.makedirs(backup_dir, exist_ok=True)
-    for src in [SWING_POLICY, VECNORM_PATH, BEST_MODEL_ZIP, BEST_VECNORM]:
+    for src in [SWING_POLICY, VECNORM_PATH, BEST_MODEL_ZIP, BEST_VECNORM, os.path.join("pi", "policy.npz")]:
         if os.path.exists(src):
             shutil.copy2(src, os.path.join(backup_dir, os.path.basename(src)))
     print(f"Backed up current state to {backup_dir}/")
@@ -78,9 +88,17 @@ def main():
     os.makedirs(BEST_MODEL_DIR, exist_ok=True)
     shutil.copy2(checkpoint_path, SWING_POLICY)
     shutil.copy2(checkpoint_path, BEST_MODEL_ZIP)
-    shutil.copy2(VECNORM_PATH, BEST_VECNORM)
+    shutil.copy2(vn_src, BEST_VECNORM)
+    if vn_src != VECNORM_PATH:
+        shutil.copy2(vn_src, VECNORM_PATH)
     print(f"Promoted {checkpoint_path} -> {SWING_POLICY} and {BEST_MODEL_ZIP}")
-    print(f"Paired it with current {VECNORM_PATH} -> {BEST_VECNORM}")
+    print(f"Paired it with {vn_src} -> {BEST_VECNORM}" + (f" and {VECNORM_PATH}" if vn_src != VECNORM_PATH else ""))
+    score = os.path.join(BEST_MODEL_DIR, "chain_score.json")
+    if os.path.exists(score):
+        os.remove(score)          # it described the old best model
+    r = subprocess.run([sys.executable, os.path.join("pi", "export_policy.py")])
+    print("Re-exported pi/policy.npz from the new best_model/." if r.returncode == 0 else
+          "!! pi/export_policy.py FAILED -- pi/policy.npz is still the OLD policy; export it by hand.")
 
     # 4. Fresh evaluate_log.csv so trend detection doesn't span the
     # promotion boundary.
@@ -95,10 +113,8 @@ def main():
         print(f"No existing {LOG_PATH} to archive -- starting fresh anyway.")
 
     print(f"\nDone. Ready to resume with: python auto_train.py")
-    print("Reminder: if you were in the middle of verifying a candidate with "
-          "evaluate.py, put its MODEL_PATH/VECNORM_PATH back to "
-          "\"best_model/best_model\" / \"vec_normalize.pkl\" before running "
-          "auto_train.py, since it runs evaluate.py as-is.")
+    print("Note: promote_by_chain.py (run by auto_train.py) chooses best_model/ by the full chain "
+          "automatically; this script is for promoting one checkpoint by hand.")
 
 
 if __name__ == "__main__":

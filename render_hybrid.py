@@ -12,7 +12,7 @@ open('_render.xml','w').write(x)
 env=SwingEnv(xml_path='_render.xml', episode_seconds=SECS+10); obs,_=env.reset(seed=1)
 env.data.qvel[env.swing_dof]=0.0; mujoco.mj_forward(env.model,env.data); obs=env._get_obs()
 dt=env.frame_skip*env.model.opt.timestep
-pol=S.Policy("pi/policy.npz"); est=S.SwingEstimator(); ctl=S.SwingController(pol,est,dt,seed=3)
+pol=S.Policy("pi/policy.npz"); est=S.SwingEstimator(); ctl=S.SwingController(pol,est,dt,seed=3); eas=S.TargetEasing()
 W,H=960,540; r=mujoco.Renderer(env.model,H,W); cam=mujoco.MjvCamera(); cam.type=mujoco.mjtCamera.mjCAMERA_FREE
 cam.lookat[:]=[0,0,1.9]; cam.distance=4.6; cam.azimuth=90; cam.elevation=-4
 ff=subprocess.Popen(["ffmpeg","-loglevel","error","-y","-f","rawvideo","-pix_fmt","rgb24","-s",f"{W}x{H}","-r","25","-i","-",
@@ -21,7 +21,7 @@ lr,kr=C.LEAN_RANGE_DEG,C.KNEE_RANGE_DEG
 NAMES={"BOOT":"starting wiggle","PUMP":"hand-timed pump","POLICY":"learned policy"}
 peak=0.0; t30=None; marks={}
 for k in range(int(SECS/dt)):
-    out=ctl.step(obs[1], np.degrees(obs[2]), np.degrees(obs[4]), np.degrees(obs[4]))
+    out=eas.apply(ctl.step(obs[1], np.degrees(obs[2]), np.degrees(obs[4]), np.degrees(obs[4])), np.degrees(obs[2]), np.degrees(obs[4]), np.degrees(obs[4]))
     lean=out["lean"]; knee=0.5*(out["knee_a"]+out["knee_b"])
     a=np.array([2*(lean-lr[0])/(lr[1]-lr[0])-1, 2*(knee-kr[0])/(kr[1]-kr[0])-1],dtype=np.float32)
     obs,_,te,tr,info=env.step(a); ang=info["swing_angle_deg"]; peak=max(peak,abs(ang)); t=(k+1)*dt

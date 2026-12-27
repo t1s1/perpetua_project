@@ -27,3 +27,6 @@ _render.xml
 pi/policy_main_6input_backup.npz
 best_model_candidate/
 auto_train_run*.log
+
+# editor lock files
+.~lock*
