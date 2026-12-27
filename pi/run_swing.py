@@ -175,7 +175,8 @@ def active_run(bus, imu, ctl, log, logf, dry, k0, args):
         log.writerow([f"{k0 + k*DT:.2f}", f"{out['swing_deg']:.2f}", f"{lean:.1f}", f"{ka:.1f}", f"{kb:.1f}",
                       f"{out['lean']:.1f}", f"{out['knee_a']:.1f}", f"{out['knee_b']:.1f}", f"{ms:.1f}",
                       f"{bus.volts.get(C.ID_LEAN, 0):.1f}", f"{bus.volts.get(C.ID_KNEE_A, 0):.1f}", f"{bus.volts.get(C.ID_KNEE_B, 0):.1f}",
-                      bus.loads.get(C.ID_LEAN, 0), bus.loads.get(C.ID_KNEE_A, 0), bus.loads.get(C.ID_KNEE_B, 0), f"{thr & 0xffffffff:x}"])
+                      bus.loads.get(C.ID_LEAN, 0), bus.loads.get(C.ID_KNEE_A, 0), bus.loads.get(C.ID_KNEE_B, 0), f"{thr & 0xffffffff:x}",
+                      out["mode"], out.get("fallbacks", 0)])
         if k % (5 * C.CONTROL_HZ) == 0:
             print(f"t={k*DT:6.1f}s {out['mode']:6s} held {out['hold_s']:5.0f}/{C.HOLD_SECONDS:.0f}s swing {out['swing_deg']:+6.1f}  lean {lean:+5.1f}->{out['lean']:+5.1f}  "
                   f"knees {ka:+5.1f}/{kb:+5.1f}->{out['knee_a']:+5.1f}/{out['knee_b']:+5.1f}  loop {ms:.1f} ms  overruns {overruns}  volts {bus.volts.get(C.ID_LEAN, 0):.1f}/{bus.volts.get(C.ID_KNEE_A, 0):.1f}/{bus.volts.get(C.ID_KNEE_B, 0):.1f}")
@@ -199,7 +200,8 @@ def main():
     logf = open(os.path.join("logs", time.strftime("run_%Y%m%d_%H%M%S.csv")), "w", newline="")
     log = csv.writer(logf)
     log.writerow(["t", "swing_deg", "lean_deg", "knee_a_deg", "knee_b_deg", "lean_cmd", "knee_a_cmd", "knee_b_cmd", "loop_ms",
-                  "v_lean", "v_knee_a", "v_knee_b", "load_lean", "load_knee_a", "load_knee_b", "pi_throttled_hex"])
+                  "v_lean", "v_knee_a", "v_knee_b", "load_lean", "load_knee_a", "load_knee_b", "pi_throttled_hex",
+                  "mode", "fallbacks"])
     print(f"pi throttled flags at start: 0x{read_throttled() & 0xffffffff:x} (0 = clean; bit 16 = under-voltage since boot)")
     try:
         setup_servos(bus, dry)

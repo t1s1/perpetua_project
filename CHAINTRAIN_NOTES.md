@@ -73,3 +73,41 @@ Tests (best_model of step 3): 10 s "grab" at 200 s (swing velocity bled off): wi
 never recovers (stays ~3 deg); with it, back to 55 deg 117-162 s after release, 4/4. From dead rest
 unchanged or slightly better: nominal 55 deg 124 s (was 125), varied ramp 149.5 s (was 152.4), no faults.
 run_swing.py mock run against the sim: completes (hold done at ~140 s).
+
+## Step 3 result, set 2 (2026-12-27)
+No promotion (best_model = step 3 set 1's). Its scores moved only because the controller changed (pump
+centring): gating ramp 149.6 s, 55 deg at 124 s nominal, peak 66 deg, no faults. Round-end policies
+150.8-151.6 s -- flat again. Step 3 is done: ~3-6 s gained over speedcap90's best.
+
+## Step 4 (2026-12-27): cost for time spent below 55 deg
+swing_env: RAMP_PENALTY_WEIGHT = 0.25 per step while the recent peak (max |angle| over 5 s) is under
+RAMP_TARGET_DEG = 55. From a library handover, the current best pays ~580 of ~6,270 episode reward
+(46 s below 55), so each second saved is worth ~12.5. From-rest episodes (no pump in training, and the
+policy can't start alone any more) pay a flat ~3,000 -- no gradient, only an offset. Set the weight
+to 0 to undo. CHAIN_GATING_START_TIMESTAMP reset to 2026-12-27T03:27:22 UTC.
+
+## Step 4 result (2026-12-27): off
+One set at 0.25: no promotion; round-end policies 162 / 154 / 155 s varied ramp (step 3's last: 152),
+55 deg at 2x air 130-132 s (was 127). best_model unchanged (149.6 s, 124 s, peak 66, no faults).
+Leaning worse, nothing better among 60 checkpoints -> RAMP_PENALTY_WEIGHT = 0 (code kept).
+Branch summary: steps 1-3 + the controller's pump fallback and centred pump phase. vs speedcap90's
+best: 55 deg at 124 vs 130 s (2x air), peak 66 vs 64 deg, varied ramp ~150 vs ~156 s.
+
+## Review 3 fixes (2026-12-27)
+- swing_core: after the first start, every mode switch uses the drift-proof amplitude, hand-back
+  (PUMP -> POLICY) included -- the max-|angle| hand-back made POLICY <-> PUMP flap every 10 s with a
+  drifted estimate (14-53 mode changes). "Ever left BOOT" flag instead of fallbacks == 0. Pump timeout
+  counts from the last time the pump took over; boot timeout from the last PUMP -> BOOT; messages show
+  the amplitude and, after a fallback, ask whether the swing is being held. No fallback when the pump
+  or the boot wiggle is disabled (PUMP_ENABLE=False flapped POLICY <-> BOOT).
+  Disturbance tests (8 runs each, nominal + varied): from rest unchanged (55 deg 118-121 s nominal);
+  20 deg drift + knock-down: 2/8 recover, max 7 mode changes (was 0/8, up to 53); two 60 s holds: 7/8
+  recover, no faults (was 2/8, 8 faults); knock-downs/grabs/grab during pump: 7/8 (the 8th never
+  reaches 55 even from rest). A 200 s hold still ends in a boot-timeout SafetyStop (150 s), which
+  run_swing handles by settling and starting a new cycle. run_swing mock with a 20 s grab: BOOT ->
+  PUMP -> POLICY and the cycle completes.
+- swing_env: one draw for the handover share (two draws gave ~50% library + 25% synthetic + 25% rest).
+- handover_library.npz rebuilt with the current controller (centred pump phase) and commands rounded to
+  servo counts: 400/400, handover 56-112 s (median 79), swing 29.2-31.1 deg.
+- promote_by_chain: exits 1 if the policy export fails (auto_train stops); duplicate candidates dropped.
+- run_swing CSV log gains mode and fallbacks columns. .gitignore: auto_train_run*.log.

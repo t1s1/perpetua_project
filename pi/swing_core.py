@@ -119,6 +119,8 @@ class SwingController:
         self.policy_t = 0.0       # chaintrain: when the policy last took over
         self.fallbacks = 0
         self.pump_t = 0.0         # chaintrain: when the pump last took over
+        self.boot_t = 0.0         # chaintrain: when the pump last dropped back to the boot wiggle
+        self._left_boot = False   # chaintrain: True once the first start-up has left BOOT
 
     def step(self, gyro_rate_rad_s, lean_deg, knee_a_deg, knee_b_deg):
         swing, swing_vel = self.est.update(C.GYRO_SIGN * gyro_rate_rad_s, self.dt)
@@ -150,32 +152,36 @@ class SwingController:
         amp = 0.5 * (max(self._swin) - min(self._swin))
         self._centre = 0.5 * (max(self._swin) + min(self._swin))
         pump_on = getattr(C, "PUMP_ENABLE", False)
-        # first start: the original rule (recent |peak|; the estimator has no drift yet). After a fallback:
-        # the drift-proof amplitude.
-        boot_done = recent >= C.PUMP_START_DEG if self.fallbacks == 0 else amp >= C.PUMP_START_DEG
-        if self.mode == "BOOT" and pump_on and boot_done:
-            self.mode, self.pump_t = "PUMP", self.t
-        elif self.mode == "BOOT" and not pump_on and recent >= C.BOOT_HANDOVER_DEG:
+        # The very first start keeps the original rules (recent |peak|: the estimator has no drift yet).
+        # Every switch after that uses the drift-proof amplitude, so an estimator offset can't fake a
+        # swing (review 3: max-|angle| hand-back made POLICY <-> PUMP flap with a drifted estimate).
+        level = recent if not self._left_boot else amp
+        if self.mode == "BOOT" and pump_on and level >= C.PUMP_START_DEG:
+            self.mode, self.pump_t, self._left_boot = "PUMP", self.t, True
+        elif self.mode == "BOOT" and not pump_on and level >= C.BOOT_HANDOVER_DEG:
+            self.mode, self.policy_t, self._left_boot = "POLICY", self.t, True
+        if self.mode == "PUMP" and level >= C.PUMP_HANDOVER_DEG:
             self.mode, self.policy_t = "POLICY", self.t
-        if self.mode == "PUMP" and recent >= C.PUMP_HANDOVER_DEG:
-            self.mode, self.policy_t = "POLICY", self.t
-        fb = getattr(C, "PUMP_FALLBACK_DEG", 0.0)
+        # the fallback needs the pump: without it, BOOT would hand straight back at BOOT_HANDOVER_DEG (< 15)
+        fb = getattr(C, "PUMP_FALLBACK_DEG", 0.0) if (pump_on and C.BOOT_ENABLE) else 0.0
         if self.mode == "POLICY" and fb > 0 and amp < fb \
                 and self.t - self.policy_t >= getattr(C, "FALLBACK_MIN_POLICY_S", 10.0):
-            self.mode = "PUMP" if pump_on and amp >= C.PUMP_START_DEG else "BOOT"
+            self.mode = "PUMP" if amp >= C.PUMP_START_DEG else "BOOT"
             self.start_t, self.pump_t, self._since_flip = self.t, self.t, 0.0
             self.fallbacks += 1
         # the phase pump can't grow a swing that's all but stopped (no phase to read): back to the boot wiggle
         if self.mode == "PUMP" and fb > 0 and amp < getattr(C, "PUMP_TO_BOOT_DEG", 0.0) \
                 and self.t - self.pump_t >= getattr(C, "FALLBACK_MIN_POLICY_S", 10.0):
-            self.mode, self._since_flip = "BOOT", 0.0
-        if self.mode == "PUMP" and self.t - self.start_t > C.PUMP_TIMEOUT_S:
+            self.mode, self._since_flip, self.boot_t = "BOOT", 0.0, self.t
+        if self.mode == "PUMP" and self.t - max(self.start_t, self.pump_t) > C.PUMP_TIMEOUT_S:   # since the pump last took over
             raise self.SafetyStop(f"pump did not reach {C.PUMP_HANDOVER_DEG} deg in {C.PUMP_TIMEOUT_S:.0f} s "
-                                  f"(recent peak {recent:.1f}, fallbacks so far {self.fallbacks})")
-        if self.mode == "BOOT" and self.t - self.start_t > C.BOOT_TIMEOUT_S:
+                                  f"(swing level {level:.1f}, fallbacks so far {self.fallbacks})")
+        if self.mode == "BOOT" and self.t - max(self.start_t, self.boot_t) > C.BOOT_TIMEOUT_S:
             boot_end = C.PUMP_START_DEG if pump_on else C.BOOT_HANDOVER_DEG
+            hint = "check GYRO_SIGN and that the lean joint moves freely" if not self._left_boot else \
+                "after a fallback -- is the swing being held?"
             raise self.SafetyStop(f"bootstrap did not reach {boot_end} deg in {C.BOOT_TIMEOUT_S:.0f} s "
-                                  f"(recent peak {recent:.1f}); check GYRO_SIGN and that the lean joint moves freely")
+                                  f"(swing level {level:.1f}); {hint}")
         if recent >= C.HOLD_MIN_DEG:
             self.hold_s += self.dt
         if self.hold_s >= C.HOLD_SECONDS:

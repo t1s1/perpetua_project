@@ -121,6 +121,7 @@ import re
 import gymnasium as gym
 import mujoco
 import numpy as np
+from collections import deque
 from gymnasium import spaces
 
 ACTION_RATE_WEIGHT = 1.0   # SETTLED HERE, 1.33 -> 1.0 (README 5.9s). 1.33
@@ -1558,6 +1559,14 @@ JOINT_SPEED_LIMIT_DEG_S = 90.0
 ENERGY_SHAPING_WEIGHT = 0.0  # OFF 2026-12-26: at 100 it made rounds R22-R24 worse on every measure (BRANCH_NOTES); code kept
 SHAPING_GAMMA = 0.997
 JOINT_SPEED_PENALTY_WEIGHT = 1.0
+# chaintrain step 4 (2026-12-27): a cost for every step the swing spends below the "really swinging"
+# level, so reaching it SOONER pays directly (the height reward only pays for being high, not for
+# getting there quickly). Measured like the robot does: the recent peak, largest |angle| over
+# RAMP_WINDOW_S. Per step, while that is under RAMP_TARGET_DEG. 0 = off (back to step 3).
+# Scale: the height reward averages ~0.4-0.5 per step once swinging at 55-65 deg.
+RAMP_PENALTY_WEIGHT = 0.0  # OFF 2026-12-27: one set at 0.25 made round-end policies 2-10 s worse, no promotion (CHAINTRAIN_NOTES). Previous line: RAMP_PENALTY_WEIGHT = 0.25
+RAMP_TARGET_DEG = 55.0
+RAMP_WINDOW_S = 5.0
 JOINT_SPEED_PENALTY_STEP_CAP = 5.0
 
 
@@ -1831,6 +1840,7 @@ class SwingEnv(gym.Env):
             self._randomize_physics()
         mujoco.mj_resetData(self.model, self.data)
         self.step_count = 0
+        self._ramp_win = deque(maxlen=max(1, int(round(RAMP_WINDOW_S / (self.model.opt.timestep * self.frame_skip)))))
         self.prev_action = np.zeros(2, dtype=np.float32)
         # Slew-limited commanded targets start at the joints' reset pose.
         self.lean_cmd = float(self.data.qpos[self.lean_qpos])
@@ -1892,8 +1902,8 @@ class SwingEnv(gym.Env):
         # not memorize one fixed response.
         seed_kick = self.np_random.uniform(-0.08, 0.08)
         self.data.qvel[self.swing_dof] = seed_kick
-        if self._handover_start_prob > 0 and self._handover_lib is not None \
-                and self.np_random.uniform() < self._handover_start_prob:
+        handover = self._handover_start_prob > 0 and self.np_random.uniform() < self._handover_start_prob
+        if handover and self._handover_lib is not None:   # review 3: ONE draw (was two, giving 50/25/25)
             lq, lv, lc = self._handover_lib
             i = int(self.np_random.integers(len(lq)))
             assert lq.shape[1] == self.model.nq and lv.shape[1] == self.model.nv, \
@@ -1907,7 +1917,7 @@ class SwingEnv(gym.Env):
                 2.0 * (self.lean_cmd - self.lean_ctrl_range[0]) / (self.lean_ctrl_range[1] - self.lean_ctrl_range[0]) - 1.0,
                 2.0 * (self.knee_cmd - self.knee_ctrl_range[0]) / (self.knee_ctrl_range[1] - self.knee_ctrl_range[0]) - 1.0,
             ])
-        elif self._handover_start_prob > 0 and self.np_random.uniform() < self._handover_start_prob:
+        elif handover:
             amp = np.radians(self.np_random.uniform(*self._handover_start_deg))
             self.data.qpos[self.swing_qpos] = amp if self.np_random.uniform() < 0.5 else -amp
             self.data.qvel[self.swing_dof] = 0.0
@@ -2061,9 +2071,11 @@ class SwingEnv(gym.Env):
             np.sum((cmd_norm - self.prev_cmd_norm) ** 2)
         )
         self.prev_cmd_norm = cmd_norm
+        self._ramp_win.append(angle_deg)
+        ramp_penalty = RAMP_PENALTY_WEIGHT if max(self._ramp_win) < RAMP_TARGET_DEG else 0.0
         reward = (
             float(height) - action_rate_penalty - overshoot_penalty
-            - peak_penalty - wall_touch_penalty - joint_speed_penalty
+            - peak_penalty - wall_touch_penalty - joint_speed_penalty - ramp_penalty
         )
         potential = self._swing_potential()
         energy_shaping = ENERGY_SHAPING_WEIGHT * (SHAPING_GAMMA * potential - self.prev_potential)
@@ -2113,6 +2125,7 @@ class SwingEnv(gym.Env):
             "wall_touch_penalty": wall_touch_penalty,
             "joint_speed_penalty": joint_speed_penalty,
             "energy_shaping": energy_shaping,
+            "ramp_penalty": ramp_penalty,
             "lean_speed_deg_s": lean_speed_deg,
             "knee_speed_deg_s": knee_speed_deg,
             "disturbed": disturbed,

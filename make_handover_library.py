@@ -65,6 +65,9 @@ def one(seed):
         except PS.SwingController.SafetyStop:
             return None
         out = easing.apply(out, lean_m, knee_m, knee_m)
+        out = dict(out, lean=PS.raw_to_lean_deg(PS.lean_deg_to_raw(out["lean"])),
+                   knee_a=PS.raw_to_knee_deg(PS.knee_deg_to_raw(out["knee_a"])),
+                   knee_b=PS.raw_to_knee_deg(PS.knee_deg_to_raw(out["knee_b"])))
         knee = 0.5 * (out["knee_a"] + out["knee_b"])
         a = np.array([2 * (out["lean"] - lr[0]) / (lr[1] - lr[0]) - 1,
                       2 * (knee - kr[0]) / (kr[1] - kr[0]) - 1], dtype=np.float32)

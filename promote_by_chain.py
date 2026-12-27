@@ -89,9 +89,14 @@ def main():
         cands.append((cz, cp))
     bz, bp = os.path.join(BEST_DIR, "best_model.zip"), os.path.join(BEST_DIR, "best_vec_normalize.pkl")
     have_best = os.path.exists(bz) and os.path.exists(bp)
-    if have_best:
-        bh = _hash(bz)
-        cands = [c for c in cands if _hash(c[0]) != bh]
+    seen = {_hash(bz)} if have_best else set()
+    uniq = []
+    for c in cands:                      # drop best_model itself and duplicates (candidate = a checkpoint)
+        h = _hash(c[0])
+        if h not in seen:
+            seen.add(h)
+            uniq.append(c)
+    cands = uniq
     if not cands:
         print("promote_by_chain: no new checkpoints or candidate this round -- best_model/ unchanged.")
         return
@@ -131,6 +136,7 @@ def main():
     if r.returncode != 0:
         print("!! pi/export_policy.py FAILED -- pi/policy.npz is still the OLD policy. Export it by hand "
               "before any robot run.")
+        sys.exit(1)   # review 3: stop auto_train rather than carry on with a stale robot policy
     else:
         print("  -> pi/policy.npz re-exported from the new best_model/.")
 
